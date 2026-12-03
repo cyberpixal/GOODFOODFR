@@ -1,16 +1,23 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import {
+  Banknote,
   Boxes,
+  Bug,
   ChefHat,
   CreditCard,
   Database,
+  GraduationCap,
   LayoutDashboard,
   LifeBuoy,
   LogOut,
   Menu as MenuIcon,
+  MessageSquare,
+  Plus,
   ReceiptText,
+  RefreshCw,
   RotateCcw,
   Shield,
+  Star,
   Store,
   Truck,
   User as UserIcon,
@@ -18,8 +25,17 @@ import {
   X,
 } from 'lucide-react';
 import { useGoodFood } from '../store/GoodFoodContext';
-import { rm } from '../store/logic';
-import { ROLE_NAMES, type RoleId } from '../store/types';
+import { computeCashLogSummary, computeCrashLogSummary, rm } from '../store/logic';
+import {
+  CASH_LOG_TYPES,
+  CRASH_LOG_SEVERITIES,
+  ROLE_NAMES,
+  type CashLogType,
+  type CrashLogSeverity,
+  type RoleId,
+} from '../store/types';
+import { AccountProfileView } from './AccountProfileView';
+import { CommunitySpaceView } from './CommunitySpaceView';
 import { DayNightSwitch } from './DayNightSwitch';
 import { GoodFoodLogo } from './GoodFoodLogo';
 import { MagneticSidebarDock, type DockNavItem } from './MagneticDock';
@@ -32,6 +48,7 @@ import {
 import {
   ChefRecipesView,
   MenuManagementView,
+  RestaurantFeedbackView,
   RestaurantOrdersView,
   RestaurantsView,
 } from './RestaurantViews';
@@ -165,34 +182,63 @@ export const AdminDashboardView: React.FC<{ onGoUsers: () => void; onGoDb: () =>
 };
 
 export const AdminUsersView: React.FC = () => {
-  const { users, me, setUserRole, toggleUserStatus } = useGoodFood();
+  const { users, me, setUserRole, toggleUserStatus, adminSetStudentStatus } = useGoodFood();
   return (
     <div className="space-y-3">
       <p className="text-xs text-[#5D6581] dark:text-[#A1A1AA]">
-        Guarded RBAC controls: Administrators cannot suspend or demote their own active session.
+        Guarded RBAC controls: Administrators can manage roles, account status, and student
+        verification approvals.
       </p>
       <div className="space-y-2.5">
         {users.map((u) => {
           const isSelf = u.id === me?.id;
+          const svStatus = u.studentVerification?.status ?? 'Unverified';
           return (
             <div
               key={u.id}
               className="p-4 rounded-3xl bg-white dark:bg-[#1C1C24] border border-[#FABFD7]/80 dark:border-[#2D2D3A] flex flex-wrap items-center justify-between gap-3"
             >
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-full bg-[#FAE3EB] dark:bg-[#262632] flex items-center justify-center text-lg">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-10 h-10 rounded-full bg-[#FAE3EB] dark:bg-[#262632] flex items-center justify-center text-lg shrink-0">
                   {u.emoji}
                 </div>
-                <div>
-                  <div className="text-sm font-extrabold">
-                    {u.name} {isSelf && <span className="text-xs text-[#F5297F]">(You)</span>}
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2 text-sm font-extrabold">
+                    <span>{u.name}</span>
+                    {isSelf && <span className="text-xs text-[#F5297F]">(You)</span>}
+                    {u.membershipTier === 'GOODFOOD+' && (
+                      <span className="text-[11px] font-bold text-[#F5297F]">GOODFOOD+</span>
+                    )}
+                    {u.roleId === 1 && svStatus !== 'Unverified' && (
+                      <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-600 dark:text-emerald-400">
+                        <GraduationCap className="w-3.5 h-3.5" />
+                        {svStatus} Student
+                      </span>
+                    )}
                   </div>
-                  <div className="text-xs text-[#5D6581] dark:text-[#A1A1AA] font-mono">
+                  <div className="text-xs text-[#5D6581] dark:text-[#A1A1AA] font-mono truncate">
                     @{u.username} · {u.phone}
+                    {u.studentVerification?.university
+                      ? ` · ${u.studentVerification.university} (${u.studentVerification.studentId})`
+                      : ''}
                   </div>
                 </div>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                {u.roleId === 1 && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      adminSetStudentStatus(
+                        u.id,
+                        svStatus === 'Verified' ? 'Unverified' : 'Verified',
+                      )
+                    }
+                    className="px-3 py-1.5 rounded-full border border-[#FABFD7] dark:border-[#2D2D3A] hover:border-[#F5297F] text-xs font-bold cursor-pointer"
+                  >
+                    {svStatus === 'Verified' ? 'Revoke Student' : 'Verify Student'}
+                  </button>
+                )}
                 <select
                   aria-label={`Role for ${u.name}`}
                   disabled={isSelf}
@@ -227,6 +273,466 @@ export const AdminUsersView: React.FC = () => {
   );
 };
 
+export const AdminCashLogsView: React.FC = () => {
+  const { cashLogs, payments, users, addCashLog } = useGoodFood();
+  const [filterType, setFilterType] = useState<'All' | CashLogType>('All');
+  const [logType, setLogType] = useState<CashLogType>('Rider Settlement');
+  const [amountInput, setAmountInput] = useState('');
+  const [riderNameInput, setRiderNameInput] = useState(
+    users.find((u) => u.roleId === 3)?.name ?? 'Syed Basim Ali',
+  );
+  const [orderIdInput, setOrderIdInput] = useState('');
+  const [noteInput, setNoteInput] = useState('');
+
+  const summary = computeCashLogSummary(cashLogs, payments);
+  const visibleLogs =
+    filterType === 'All' ? cashLogs : cashLogs.filter((c) => c.type === filterType);
+
+  const handleRecord = (e: React.FormEvent) => {
+    e.preventDefault();
+    const num = Number.parseFloat(amountInput);
+    if (Number.isNaN(num) || num === 0 || !noteInput.trim()) return;
+    addCashLog({
+      type: logType,
+      amount: num,
+      note: noteInput,
+      riderName: riderNameInput || undefined,
+      orderId: orderIdInput ? Number(orderIdInput) : undefined,
+    });
+    setAmountInput('');
+    setOrderIdInput('');
+    setNoteInput('');
+  };
+
+  return (
+    <div className="space-y-6">
+      <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
+        {[
+          { label: 'Net Cash Balance', value: rm(summary.netCashBalance), accent: true },
+          { label: 'COD Collected', value: rm(summary.codCollected) },
+          { label: 'Rider Settlements', value: rm(summary.riderSettlements) },
+          { label: 'Cash Refunds', value: rm(summary.cashRefunds) },
+          { label: 'Pending COD Float', value: rm(summary.pendingCod) },
+        ].map((card) => (
+          <div
+            key={card.label}
+            className={`p-4 rounded-3xl border ${
+              card.accent
+                ? 'bg-[#071C46] text-white border-[#071C46]'
+                : 'bg-white dark:bg-[#1C1C24] border-[#FABFD7] dark:border-[#2D2D3A]'
+            }`}
+          >
+            <div className="text-xl font-extrabold font-mono">{card.value}</div>
+            <div
+              className={`text-xs mt-0.5 ${
+                card.accent ? 'text-[#FAE3EB]/80' : 'text-[#5D6581] dark:text-[#A1A1AA]'
+              }`}
+            >
+              {card.label}
+            </div>
+          </div>
+        ))}
+      </div>
+
+      {/* Record Manual Cash Log / Rider Settlement */}
+      <form
+        onSubmit={handleRecord}
+        className="p-5 rounded-3xl bg-white dark:bg-[#1C1C24] border border-[#FABFD7]/80 dark:border-[#2D2D3A] space-y-3"
+      >
+        <div className="flex items-center gap-2 text-sm font-extrabold text-[#071C46] dark:text-white">
+          <Banknote className="w-4 h-4 text-[#F5297F]" />
+          <span>Record Cash Entry / Rider Settlement</span>
+        </div>
+        <div className="grid sm:grid-cols-4 gap-2.5">
+          <select
+            aria-label="Cash log type"
+            value={logType}
+            onChange={(e) => setLogType(e.target.value as CashLogType)}
+            className="px-3.5 py-2 rounded-2xl border border-[#FABFD7] dark:border-[#2D2D3A] bg-white dark:bg-[#121216] text-xs font-bold"
+          >
+            {CASH_LOG_TYPES.map((t) => (
+              <option key={t} value={t}>
+                {t}
+              </option>
+            ))}
+          </select>
+          <input
+            type="number"
+            step="0.01"
+            value={amountInput}
+            onChange={(e) => setAmountInput(e.target.value)}
+            placeholder="Amount (RM)"
+            aria-label="Cash amount in RM"
+            required
+            className="px-3.5 py-2 rounded-2xl border border-[#FABFD7] dark:border-[#2D2D3A] bg-white dark:bg-[#121216] text-xs font-mono"
+          />
+          <input
+            type="text"
+            value={riderNameInput}
+            onChange={(e) => setRiderNameInput(e.target.value)}
+            placeholder="Rider Name (optional)"
+            aria-label="Rider name"
+            className="px-3.5 py-2 rounded-2xl border border-[#FABFD7] dark:border-[#2D2D3A] bg-white dark:bg-[#121216] text-xs"
+          />
+          <input
+            type="number"
+            value={orderIdInput}
+            onChange={(e) => setOrderIdInput(e.target.value)}
+            placeholder="Order # (optional)"
+            aria-label="Order ID"
+            className="px-3.5 py-2 rounded-2xl border border-[#FABFD7] dark:border-[#2D2D3A] bg-white dark:bg-[#121216] text-xs font-mono"
+          />
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <input
+            type="text"
+            value={noteInput}
+            onChange={(e) => setNoteInput(e.target.value)}
+            placeholder="Audit note (e.g. Evening cash drawer handover & float reconciliation)"
+            aria-label="Cash log audit note"
+            required
+            className="flex-1 min-w-[220px] px-4 py-2 rounded-full border border-[#FABFD7] dark:border-[#2D2D3A] bg-white dark:bg-[#121216] text-xs"
+          />
+          <button
+            type="submit"
+            className="inline-flex items-center gap-1.5 px-5 py-2 rounded-full bg-[#F5297F] text-white text-xs font-bold cursor-pointer"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span>Record Log</span>
+          </button>
+        </div>
+      </form>
+
+      {/* Filter & Ledger Table */}
+      <div className="space-y-3">
+        <div className="flex flex-wrap gap-1.5">
+          {(['All', ...CASH_LOG_TYPES] as const).map((t) => (
+            <button
+              key={t}
+              type="button"
+              onClick={() => setFilterType(t)}
+              className={`px-3.5 py-1.5 rounded-full text-xs font-bold cursor-pointer ${
+                filterType === t
+                  ? 'bg-[#071C46] text-white dark:bg-[#F5297F]'
+                  : 'bg-[#FAE3EB]/70 dark:bg-[#1C1C24] border border-[#FABFD7]/50 dark:border-[#2D2D3A]'
+              }`}
+            >
+              {t}
+            </button>
+          ))}
+        </div>
+
+        <div className="rounded-3xl bg-white dark:bg-[#1C1C24] border border-[#FABFD7]/80 dark:border-[#2D2D3A] overflow-x-auto">
+          <table className="w-full text-left text-xs">
+            <thead className="border-b border-[#FABFD7]/60 dark:border-[#2D2D3A] bg-[#FAE3EB]/40 dark:bg-[#262632]">
+              <tr>
+                <th className="px-4 py-3 font-extrabold uppercase">ID</th>
+                <th className="px-4 py-3 font-extrabold uppercase">Type</th>
+                <th className="px-4 py-3 font-extrabold uppercase">Amount</th>
+                <th className="px-4 py-3 font-extrabold uppercase">Rider / Order</th>
+                <th className="px-4 py-3 font-extrabold uppercase">Actor</th>
+                <th className="px-4 py-3 font-extrabold uppercase">Audit Note</th>
+                <th className="px-4 py-3 font-extrabold uppercase">Timestamp</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[#FABFD7]/40 dark:divide-[#2D2D3A]">
+              {visibleLogs.map((log) => (
+                <tr key={log.id} className="hover:bg-[#FAE3EB]/25 dark:hover:bg-[#262632]/60">
+                  <td className="px-4 py-3 font-mono font-bold">#{log.id}</td>
+                  <td className="px-4 py-3 font-bold">{log.type}</td>
+                  <td
+                    className={`px-4 py-3 font-mono font-extrabold whitespace-nowrap ${
+                      log.amount >= 0
+                        ? 'text-emerald-600 dark:text-emerald-400'
+                        : 'text-[#F5297F]'
+                    }`}
+                  >
+                    {log.amount >= 0 ? `+${rm(log.amount)}` : rm(log.amount)}
+                  </td>
+                  <td className="px-4 py-3 whitespace-nowrap">
+                    {log.riderName || '-'}
+                    {log.orderId ? ` · #${log.orderId}` : ''}
+                  </td>
+                  <td className="px-4 py-3 whitespace-nowrap">{log.actorName}</td>
+                  <td className="px-4 py-3 max-w-xs">{log.note}</td>
+                  <td className="px-4 py-3 font-mono whitespace-nowrap text-[#5D6581] dark:text-[#A1A1AA]">
+                    {log.date} · {log.time}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export const AdminCrashLogsView: React.FC = () => {
+  const {
+    crashLogs,
+    logDatabaseCrash,
+    updateCrashLogStatus,
+    clearResolvedCrashLogs,
+    runDatabaseDiagnostic,
+  } = useGoodFood();
+
+  const [severityFilter, setSeverityFilter] = useState<'All' | CrashLogSeverity>('All');
+  const [statusFilter, setStatusFilter] = useState<'All' | 'Open' | 'Investigating' | 'Resolved'>('All');
+  const [expandedId, setExpandedId] = useState<number | null>(crashLogs[0]?.id ?? null);
+  const [noteDrafts, setNoteDrafts] = useState<Record<number, string>>({});
+
+  const summary = computeCrashLogSummary(crashLogs);
+  const visible = crashLogs.filter(
+    (c) =>
+      (severityFilter === 'All' || c.severity === severityFilter) &&
+      (statusFilter === 'All' || c.status === statusFilter),
+  );
+
+  const severityTone: Record<CrashLogSeverity, string> = {
+    Critical: 'bg-[#F5297F]/15 text-[#F5297F]',
+    Error: 'bg-amber-500/15 text-amber-700 dark:text-amber-300',
+    Warning: 'bg-[#071C46]/10 text-[#071C46] dark:bg-white/10 dark:text-[#FB9CBE]',
+  };
+
+  return (
+    <div className="space-y-6">
+      {/* KPI Cards */}
+      <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
+        {[
+          { label: 'Total Incidents', value: String(summary.total) },
+          { label: 'Open Crashes', value: String(summary.open), accent: summary.open > 0 },
+          { label: 'Critical Open', value: String(summary.criticalOpen) },
+          { label: 'Resolved', value: String(summary.resolved) },
+          { label: 'Last Incident', value: summary.lastIncident },
+        ].map((card) => (
+          <div
+            key={card.label}
+            className={`p-4 rounded-3xl border ${
+              card.accent
+                ? 'bg-[#071C46] text-white border-[#071C46]'
+                : 'bg-white dark:bg-[#1C1C24] border-[#FABFD7] dark:border-[#2D2D3A]'
+            }`}
+          >
+            <div className="text-lg font-extrabold font-mono truncate">{card.value}</div>
+            <div
+              className={`text-xs mt-0.5 ${
+                card.accent ? 'text-[#FAE3EB]/80' : 'text-[#5D6581] dark:text-[#A1A1AA]'
+              }`}
+            >
+              {card.label}
+            </div>
+          </div>
+        ))}
+      </div>
+
+      {/* Diagnostic Controls */}
+      <div className="p-5 rounded-3xl bg-white dark:bg-[#1C1C24] border border-[#FABFD7]/80 dark:border-[#2D2D3A] flex flex-wrap items-center justify-between gap-3">
+        <div className="space-y-0.5">
+          <div className="flex items-center gap-2 text-sm font-extrabold text-[#071C46] dark:text-white">
+            <Bug className="w-4 h-4 text-[#F5297F]" />
+            <span>Database Diagnostics & Crash Trace Capture</span>
+          </div>
+          <p className="text-xs text-[#5D6581] dark:text-[#A1A1AA]">
+            Scans Orders, Payments, Deliveries, and Menu foreign keys plus runtime exceptions.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => runDatabaseDiagnostic()}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#071C46] dark:bg-[#F5297F] text-white text-xs font-bold cursor-pointer"
+          >
+            <RefreshCw className="w-3.5 h-3.5" />
+            <span>Run DB Integrity Scan</span>
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              logDatabaseCrash({
+                code: 'TX_DEADLOCK_RETRY',
+                severity: 'Error',
+                table: 'Orders',
+                operation: 'UPDATE_ORDER_LINE_LOCK',
+                message:
+                  'Simulated lock contention detected on Orders row during high-volume dinner surge.',
+              })
+            }
+            className="px-4 py-2 rounded-full border border-[#FABFD7] dark:border-[#2D2D3A] hover:border-[#F5297F] text-xs font-bold cursor-pointer"
+          >
+            Capture Test Trace
+          </button>
+          <button
+            type="button"
+            onClick={clearResolvedCrashLogs}
+            className="px-4 py-2 rounded-full border border-[#F5297F]/60 text-[#F5297F] text-xs font-bold cursor-pointer"
+          >
+            Clear Resolved
+          </button>
+        </div>
+      </div>
+
+      {/* Filters */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap gap-1.5">
+          {(['All', ...CRASH_LOG_SEVERITIES] as const).map((s) => (
+            <button
+              key={s}
+              type="button"
+              onClick={() => setSeverityFilter(s)}
+              className={`px-3.5 py-1.5 rounded-full text-xs font-bold cursor-pointer ${
+                severityFilter === s
+                  ? 'bg-[#071C46] text-white dark:bg-[#F5297F]'
+                  : 'bg-[#FAE3EB]/70 dark:bg-[#1C1C24] border border-[#FABFD7]/50 dark:border-[#2D2D3A]'
+              }`}
+            >
+              {s}
+            </button>
+          ))}
+        </div>
+
+        <div className="flex flex-wrap gap-1.5">
+          {(['All', 'Open', 'Investigating', 'Resolved'] as const).map((st) => (
+            <button
+              key={st}
+              type="button"
+              onClick={() => setStatusFilter(st)}
+              className={`px-3 py-1.5 rounded-full text-xs font-bold cursor-pointer ${
+                statusFilter === st
+                  ? 'bg-[#F5297F] text-white'
+                  : 'bg-white dark:bg-[#1C1C24] border border-[#FABFD7]/60 dark:border-[#2D2D3A]'
+              }`}
+            >
+              {st}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* Crash Logs List */}
+      <div className="space-y-3">
+        {visible.length === 0 ? (
+          <div className="p-8 rounded-3xl bg-white dark:bg-[#1C1C24] border border-[#FABFD7] dark:border-[#2D2D3A] text-center text-sm text-[#5D6581] dark:text-[#A1A1AA]">
+            No database crash incidents match these filters.
+          </div>
+        ) : (
+          visible.map((c) => {
+            const expanded = expandedId === c.id;
+            return (
+              <div
+                key={c.id}
+                className="p-5 rounded-3xl bg-white dark:bg-[#1C1C24] border border-[#FABFD7]/80 dark:border-[#2D2D3A] space-y-3"
+              >
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-mono text-xs font-extrabold text-[#F5297F]">
+                        #{c.id} · {c.code}
+                      </span>
+                      <span
+                        className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold ${severityTone[c.severity]}`}
+                      >
+                        {c.severity}
+                      </span>
+                      <span className="px-2.5 py-0.5 rounded-full bg-[#FAE3EB]/70 dark:bg-[#262632] text-[11px] font-bold">
+                        Table: {c.table}
+                      </span>
+                      <span className="text-[11px] font-mono text-[#5D6581] dark:text-[#A1A1AA]">
+                        {c.operation}
+                      </span>
+                    </div>
+                    <p className="text-sm font-bold text-[#071C46] dark:text-white mt-1.5">
+                      {c.message}
+                    </p>
+                    <div className="text-[11px] font-mono text-[#5D6581] dark:text-[#A1A1AA] mt-0.5">
+                      {c.date} · {c.timestamp}
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <span
+                      className={`px-3 py-1 rounded-full text-xs font-bold ${
+                        c.status === 'Resolved'
+                          ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400'
+                          : c.status === 'Investigating'
+                            ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                            : 'bg-[#F5297F]/15 text-[#F5297F]'
+                      }`}
+                    >
+                      {c.status}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setExpandedId(expanded ? null : c.id)}
+                      className="text-xs font-bold text-[#071C46] dark:text-[#FB9CBE] hover:underline cursor-pointer"
+                    >
+                      {expanded ? 'Hide Trace' : 'Inspect Trace'}
+                    </button>
+                  </div>
+                </div>
+
+                {expanded && (
+                  <div className="space-y-3 pt-2 border-t border-[#FABFD7]/40 dark:border-[#2D2D3A]">
+                    <pre className="p-3.5 rounded-2xl bg-[#071C46] text-[#FAE3EB] text-[11px] font-mono overflow-x-auto leading-relaxed">
+                      {c.stackSummary}
+                    </pre>
+
+                    {c.resolutionNote && (
+                      <div className="p-3 rounded-2xl bg-emerald-500/10 text-emerald-800 dark:text-emerald-300 text-xs">
+                        <span className="font-bold">Resolution ({c.resolvedBy}):</span>{' '}
+                        {c.resolutionNote}
+                      </div>
+                    )}
+
+                    {c.status !== 'Resolved' && (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <input
+                          type="text"
+                          value={noteDrafts[c.id] ?? ''}
+                          onChange={(e) =>
+                            setNoteDrafts((prev) => ({ ...prev, [c.id]: e.target.value }))
+                          }
+                          placeholder="Resolution note (e.g. Index rebuilt / retry succeeded)..."
+                          aria-label={`Resolution note for crash #${c.id}`}
+                          className="flex-1 min-w-[200px] px-4 py-2 rounded-full border border-[#FABFD7] dark:border-[#2D2D3A] bg-white dark:bg-[#121216] text-xs"
+                        />
+                        {c.status === 'Open' && (
+                          <button
+                            type="button"
+                            onClick={() => updateCrashLogStatus(c.id, 'Investigating')}
+                            className="px-3.5 py-2 rounded-full border border-[#FABFD7] dark:border-[#2D2D3A] text-xs font-bold cursor-pointer"
+                          >
+                            Investigate
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            updateCrashLogStatus(
+                              c.id,
+                              'Resolved',
+                              noteDrafts[c.id] || 'Verified recovered by Administrator.',
+                            );
+                            setNoteDrafts((prev) => ({ ...prev, [c.id]: '' }));
+                          }}
+                          className="px-4 py-2 rounded-full bg-[#F5297F] text-white text-xs font-bold cursor-pointer"
+                        >
+                          Resolve Incident
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          })
+        )}
+      </div>
+    </div>
+  );
+};
+
 export const DatabaseInspectorView: React.FC = () => {
   const {
     users,
@@ -234,8 +740,12 @@ export const DatabaseInspectorView: React.FC = () => {
     menu,
     orders,
     payments,
+    cashLogs,
+    crashLogs,
     deliveries,
     tickets,
+    feedback,
+    communityPosts,
     inventory,
     recipes,
     resetDemoData,
@@ -247,8 +757,12 @@ export const DatabaseInspectorView: React.FC = () => {
     | 'Menu'
     | 'Orders'
     | 'Payments'
+    | 'CashLogs'
+    | 'CrashLogs'
     | 'Deliveries'
     | 'Tickets'
+    | 'Feedback'
+    | 'Community'
     | 'Inventory'
     | 'Recipes'
   >('Orders');
@@ -260,6 +774,8 @@ export const DatabaseInspectorView: React.FC = () => {
       name: u.name,
       username: u.username,
       role: ROLE_NAMES[u.roleId],
+      member: u.membershipTier ?? 'None',
+      student: u.studentVerification?.status ?? 'Unverified',
       status: u.status,
     })),
     Restaurants: restaurants.map((r) => ({
@@ -273,6 +789,7 @@ export const DatabaseInspectorView: React.FC = () => {
       id: m.id,
       name: m.name,
       category: m.category,
+      dietary: m.dietary,
       price: rm(m.price),
       available: String(m.available),
     })),
@@ -291,6 +808,22 @@ export const DatabaseInspectorView: React.FC = () => {
       amount: rm(p.amount),
       status: p.status,
     })),
+    CashLogs: cashLogs.map((c) => ({
+      id: c.id,
+      type: c.type,
+      amount: rm(c.amount),
+      rider: c.riderName || '-',
+      actor: c.actorName,
+      date: c.date,
+    })),
+    CrashLogs: crashLogs.map((c) => ({
+      id: c.id,
+      code: c.code,
+      severity: c.severity,
+      table: c.table,
+      status: c.status,
+      time: `${c.date} ${c.timestamp}`,
+    })),
     Deliveries: deliveries.map((d) => ({
       id: d.id,
       orderId: d.orderId,
@@ -305,6 +838,21 @@ export const DatabaseInspectorView: React.FC = () => {
       subject: t.subject,
       priority: t.priority,
       status: t.status,
+    })),
+    Feedback: feedback.map((f) => ({
+      id: f.id,
+      user: f.userName,
+      category: f.category,
+      target: f.target ?? 'Restaurant',
+      rating: `${f.rating}/5`,
+      actioned: String(Boolean(f.restaurantActioned)),
+    })),
+    Community: communityPosts.map((c) => ({
+      id: c.id,
+      author: c.authorName,
+      topic: c.topic,
+      location: c.locationArea,
+      likes: c.likedByUserIds.length,
     })),
     Inventory: inventory.map((i) => ({
       id: i.id,
@@ -418,17 +966,9 @@ export const DatabaseInspectorView: React.FC = () => {
 };
 
 export const AppShell: React.FC = () => {
-  const { me, logout, updateProfile, config } = useGoodFood();
+  const { me, logout, config } = useGoodFood();
   const [page, setPage] = useState('dash');
   const [drawerOpen, setDrawerOpen] = useState(false);
-
-  const [headlineDraft, setHeadlineDraft] = useState(me?.headline ?? '');
-  const [aboutDraft, setAboutDraft] = useState(me?.about ?? '');
-
-  useEffect(() => {
-    setHeadlineDraft(me?.headline ?? '');
-    setAboutDraft(me?.about ?? '');
-  }, [me?.id, me?.headline, me?.about]);
 
   if (!me) return null;
   const roleName = ROLE_NAMES[me.roleId];
@@ -438,12 +978,15 @@ export const AppShell: React.FC = () => {
       { id: 'dash', label: 'Incoming Orders', icon: <LayoutDashboard className="w-4 h-4" /> },
       { id: 'menu', label: 'Menu CRUD', icon: <UtensilsCrossed className="w-4 h-4" /> },
       { id: 'recipes', label: 'Chef Recipes', icon: <ChefHat className="w-4 h-4" /> },
+      { id: 'feedback', label: 'Customer Feedback', icon: <Star className="w-4 h-4" /> },
       { id: 'rest', label: 'My Restaurant', icon: <Store className="w-4 h-4" /> },
-      { id: 'profile', label: 'My Profile', icon: <UserIcon className="w-4 h-4" /> },
+      { id: 'community', label: 'Community Space', icon: <MessageSquare className="w-4 h-4" /> },
+      { id: 'profile', label: 'Account Settings', icon: <UserIcon className="w-4 h-4" /> },
     ],
     'Delivery Rider': [
       { id: 'dash', label: 'Rider Dispatch', icon: <Truck className="w-4 h-4" /> },
-      { id: 'profile', label: 'My Profile', icon: <UserIcon className="w-4 h-4" /> },
+      { id: 'community', label: 'Community Space', icon: <MessageSquare className="w-4 h-4" /> },
+      { id: 'profile', label: 'Account Settings', icon: <UserIcon className="w-4 h-4" /> },
     ],
     Manager: [
       { id: 'dash', label: 'Overview & Dispatch', icon: <LayoutDashboard className="w-4 h-4" /> },
@@ -451,20 +994,25 @@ export const AppShell: React.FC = () => {
       { id: 'pays', label: 'Payments Ledger', icon: <CreditCard className="w-4 h-4" /> },
       { id: 'orders', label: 'Orders Queue', icon: <ReceiptText className="w-4 h-4" /> },
       { id: 'menu', label: 'Menu Items', icon: <UtensilsCrossed className="w-4 h-4" /> },
-      { id: 'support', label: 'Support Tickets', icon: <LifeBuoy className="w-4 h-4" /> },
-      { id: 'profile', label: 'My Profile', icon: <UserIcon className="w-4 h-4" /> },
+      { id: 'support', label: 'Support & Feedback', icon: <LifeBuoy className="w-4 h-4" /> },
+      { id: 'community', label: 'Community Space', icon: <MessageSquare className="w-4 h-4" /> },
+      { id: 'profile', label: 'Account Settings', icon: <UserIcon className="w-4 h-4" /> },
     ],
     'Support Staff': [
-      { id: 'dash', label: 'Ticket & AI Triage', icon: <LifeBuoy className="w-4 h-4" /> },
+      { id: 'dash', label: 'Tickets & Feedback', icon: <LifeBuoy className="w-4 h-4" /> },
       { id: 'orders', label: 'Order Lookup', icon: <ReceiptText className="w-4 h-4" /> },
-      { id: 'profile', label: 'My Profile', icon: <UserIcon className="w-4 h-4" /> },
+      { id: 'community', label: 'Community Space', icon: <MessageSquare className="w-4 h-4" /> },
+      { id: 'profile', label: 'Account Settings', icon: <UserIcon className="w-4 h-4" /> },
     ],
     Administrator: [
       { id: 'dash', label: 'Admin Console', icon: <LayoutDashboard className="w-4 h-4" /> },
+      { id: 'cash', label: 'Cash Logs', icon: <Banknote className="w-4 h-4" /> },
+      { id: 'crash', label: 'Crash Logs', icon: <Bug className="w-4 h-4" /> },
       { id: 'users', label: 'Users & RBAC', icon: <Shield className="w-4 h-4" /> },
       { id: 'db', label: 'Database Viewer', icon: <Database className="w-4 h-4" /> },
       { id: 'pays', label: 'Payments Ledger', icon: <CreditCard className="w-4 h-4" /> },
-      { id: 'profile', label: 'My Profile', icon: <UserIcon className="w-4 h-4" /> },
+      { id: 'community', label: 'Community Space', icon: <MessageSquare className="w-4 h-4" /> },
+      { id: 'profile', label: 'Account Settings', icon: <UserIcon className="w-4 h-4" /> },
     ],
   };
 
@@ -474,49 +1022,16 @@ export const AppShell: React.FC = () => {
 
   const renderMain = () => {
     if (activeNav === 'profile') {
-      return (
-        <div className="max-w-2xl p-6 rounded-3xl bg-white dark:bg-[#1C1C24] border border-[#FABFD7]/80 dark:border-[#2D2D3A] space-y-4">
-          <div className="flex items-center gap-4">
-            <div className="w-16 h-16 rounded-full bg-[#FAE3EB] dark:bg-[#262632] flex items-center justify-center text-3xl">
-              {me.emoji}
-            </div>
-            <div>
-              <h2 className="text-xl font-extrabold">{me.name}</h2>
-              <p className="text-xs text-[#5D6581] dark:text-[#A1A1AA]">
-                {roleName} · @{me.username} · {me.email || me.phone}
-              </p>
-            </div>
-          </div>
-          <div className="space-y-3">
-            <input
-              type="text"
-              value={headlineDraft}
-              onChange={(e) => setHeadlineDraft(e.target.value)}
-              placeholder="Role headline"
-              className="w-full px-4 py-2 rounded-2xl border border-[#FABFD7] dark:border-[#2D2D3A] bg-white dark:bg-[#121216] text-sm"
-            />
-            <textarea
-              rows={3}
-              value={aboutDraft}
-              onChange={(e) => setAboutDraft(e.target.value)}
-              placeholder="About"
-              className="w-full px-4 py-2 rounded-2xl border border-[#FABFD7] dark:border-[#2D2D3A] bg-white dark:bg-[#121216] text-sm"
-            />
-            <button
-              type="button"
-              onClick={() => updateProfile(me.id, { headline: headlineDraft, about: aboutDraft })}
-              className="px-5 py-2.5 rounded-full bg-[#F5297F] text-white text-xs font-bold cursor-pointer"
-            >
-              Save Profile
-            </button>
-          </div>
-        </div>
-      );
+      return <AccountProfileView />;
+    }
+    if (activeNav === 'community') {
+      return <CommunitySpaceView />;
     }
 
     if (roleName === 'Restaurant') {
       if (activeNav === 'menu') return <MenuManagementView />;
       if (activeNav === 'recipes') return <ChefRecipesView />;
+      if (activeNav === 'feedback') return <RestaurantFeedbackView />;
       if (activeNav === 'rest') return <RestaurantsView onGoMenu={() => setPage('menu')} />;
       return <RestaurantOrdersView />;
     }
@@ -540,6 +1055,8 @@ export const AppShell: React.FC = () => {
     }
 
     // Administrator
+    if (activeNav === 'cash') return <AdminCashLogsView />;
+    if (activeNav === 'crash') return <AdminCrashLogsView />;
     if (activeNav === 'users') return <AdminUsersView />;
     if (activeNav === 'db') return <DatabaseInspectorView />;
     if (activeNav === 'pays') return <PaymentsLedgerView />;

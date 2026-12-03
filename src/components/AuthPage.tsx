@@ -3,6 +3,7 @@ import {
   AlertCircle,
   Eye,
   EyeOff,
+  GraduationCap,
   Lock,
   Mail,
   Phone,
@@ -12,6 +13,7 @@ import {
   Users,
 } from 'lucide-react';
 import { useGoodFood } from '../store/GoodFoodContext';
+import { distributePostersToColumns, validateStudentVerificationInput } from '../store/logic';
 import { POSTER_IMAGES } from '../store/seed';
 import { ROLE_NAMES } from '../store/types';
 import { DayNightSwitch } from './DayNightSwitch';
@@ -21,6 +23,7 @@ type AuthMethod = 'username' | 'email' | 'phone';
 
 const DEMO_ACCOUNTS = [
   { username: 'omar', pass: '7645', role: 'Customer', name: 'Abdelazim Omar' },
+  { username: 'aina', pass: '2026', role: 'Customer · Verified Student + GOODFOOD+', name: 'Aina Sofea' },
   { username: 'saleh', pass: '1467', role: 'Restaurant', name: 'Alawlaqi Saleh' },
   { username: 'basim', pass: '2465', role: 'Delivery Rider', name: 'Syed Basim Ali' },
   { username: 'wasy', pass: '1234', role: 'Manager', name: 'Ibne Wassy' },
@@ -41,6 +44,10 @@ export const AuthPage: React.FC = () => {
   const [password, setPassword] = useState('');
   const [smsCodeSent, setSmsCodeSent] = useState(false);
   const [smsCode, setSmsCode] = useState('');
+  const [accountType, setAccountType] = useState<'Standard' | 'Student'>('Standard');
+  const [university, setUniversity] = useState('');
+  const [studentEmail, setStudentEmail] = useState('');
+  const [studentId, setStudentId] = useState('');
   const [error, setError] = useState('');
   const [showDemoModal, setShowDemoModal] = useState(false);
 
@@ -50,6 +57,16 @@ export const AuthPage: React.FC = () => {
   const [otpError, setOtpError] = useState('');
 
   const generateOtp = () => String(100000 + Math.floor(Math.random() * 900000));
+
+  const checkStudentSignup = (): string | null => {
+    if (!(signup && roleId === 1 && accountType === 'Student')) return null;
+    const res = validateStudentVerificationInput({
+      university,
+      studentEmail: studentEmail || (method === 'email' ? email : ''),
+      studentId,
+    });
+    return res.ok ? null : res.error;
+  };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -73,6 +90,11 @@ export const AuthPage: React.FC = () => {
         setError('Password must be at least 6 characters.');
         return;
       }
+      const studentErr = checkStudentSignup();
+      if (studentErr) {
+        setError(studentErr);
+        return;
+      }
       setOtpInput('');
       setOtpError('');
       setOtpModal({ code: generateOtp() });
@@ -85,6 +107,11 @@ export const AuthPage: React.FC = () => {
         return;
       }
       if (signup) {
+        const studentErr = checkStudentSignup();
+        if (studentErr) {
+          setError(studentErr);
+          return;
+        }
         const generatedUname = email.split('@')[0];
         const err = signUp({
           name: name.trim() || generatedUname,
@@ -93,6 +120,10 @@ export const AuthPage: React.FC = () => {
           password,
           roleId,
           email,
+          accountType: roleId === 1 ? accountType : 'Standard',
+          university,
+          studentEmail: studentEmail || email,
+          studentId,
         });
         if (err) setError(err);
       } else {
@@ -122,6 +153,11 @@ export const AuthPage: React.FC = () => {
         setError('Enter a valid mobile number (e.g. 012 345 6789).');
         return;
       }
+      const studentErr = checkStudentSignup();
+      if (studentErr) {
+        setError(studentErr);
+        return;
+      }
       setSmsCodeSent(true);
       return;
     }
@@ -136,6 +172,10 @@ export const AuthPage: React.FC = () => {
       phone,
       password: 'sms_verified_user',
       roleId: signup ? roleId : 1,
+      accountType: signup && roleId === 1 ? accountType : 'Standard',
+      university,
+      studentEmail,
+      studentId,
     });
     if (err) setError(err);
   };
@@ -152,6 +192,10 @@ export const AuthPage: React.FC = () => {
       phone,
       password,
       roleId,
+      accountType: roleId === 1 ? accountType : 'Standard',
+      university,
+      studentEmail,
+      studentId,
     });
     if (err) {
       setOtpModal(null);
@@ -161,18 +205,17 @@ export const AuthPage: React.FC = () => {
     }
   };
 
-  const columns = [0, 1, 2, 3];
+  const posterColumns = distributePostersToColumns(POSTER_IMAGES, 4);
 
   return (
     <div className="relative min-h-screen w-full overflow-hidden bg-[#071C46] dark:bg-[#0B0B0F] flex items-center justify-center p-4">
-      {/* Opposing Vertical Poster Wall (Clean Backdrop - No circular hole or rings) */}
+      {/* Opposing Vertical Poster Wall featuring all 33 posters across 4 columns */}
       <div
         aria-hidden="true"
         className="pointer-events-none absolute inset-0 grid grid-cols-2 md:grid-cols-4 gap-3 p-3 opacity-55"
       >
-        {columns.map((colIdx) => {
+        {posterColumns.map((base, colIdx) => {
           const isUp = colIdx % 2 === 1;
-          const base = POSTER_IMAGES.slice(colIdx * 4, colIdx * 4 + 4);
           const imgs = [...base, ...base];
           return (
             <div key={colIdx} className="relative h-full overflow-hidden rounded-2xl">
@@ -260,29 +303,59 @@ export const AuthPage: React.FC = () => {
         </div>
 
         {signup && (
-          <div className="grid grid-cols-2 gap-2 mb-4">
-            <button
-              type="button"
-              onClick={() => setRoleId(1)}
-              className={`py-2 px-3 rounded-xl text-xs font-bold border transition-colors cursor-pointer ${
-                roleId === 1
-                  ? 'bg-[#F5297F] text-white border-[#F5297F]'
-                  : 'border-[#FABFD7] dark:border-[#2D2D3A] text-[#071C46] dark:text-[#E2E8F0]'
-              }`}
-            >
-              Customer
-            </button>
-            <button
-              type="button"
-              onClick={() => setRoleId(3)}
-              className={`py-2 px-3 rounded-xl text-xs font-bold border transition-colors cursor-pointer ${
-                roleId === 3
-                  ? 'bg-[#F5297F] text-white border-[#F5297F]'
-                  : 'border-[#FABFD7] dark:border-[#2D2D3A] text-[#071C46] dark:text-[#E2E8F0]'
-              }`}
-            >
-              Delivery Rider
-            </button>
+          <div className="space-y-2.5 mb-4">
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setRoleId(1)}
+                className={`py-2 px-3 rounded-xl text-xs font-bold border transition-colors cursor-pointer ${
+                  roleId === 1
+                    ? 'bg-[#F5297F] text-white border-[#F5297F]'
+                    : 'border-[#FABFD7] dark:border-[#2D2D3A] text-[#071C46] dark:text-[#E2E8F0]'
+                }`}
+              >
+                Customer
+              </button>
+              <button
+                type="button"
+                onClick={() => setRoleId(3)}
+                className={`py-2 px-3 rounded-xl text-xs font-bold border transition-colors cursor-pointer ${
+                  roleId === 3
+                    ? 'bg-[#F5297F] text-white border-[#F5297F]'
+                    : 'border-[#FABFD7] dark:border-[#2D2D3A] text-[#071C46] dark:text-[#E2E8F0]'
+                }`}
+              >
+                Delivery Rider
+              </button>
+            </div>
+
+            {roleId === 1 && (
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setAccountType('Standard')}
+                  className={`py-1.5 px-3 rounded-xl text-xs font-bold border transition-colors cursor-pointer ${
+                    accountType === 'Standard'
+                      ? 'bg-[#071C46] text-white border-[#071C46] dark:bg-white dark:text-[#071C46]'
+                      : 'border-[#FABFD7] dark:border-[#2D2D3A] text-[#5D6581] dark:text-[#A1A1AA]'
+                  }`}
+                >
+                  Standard Account
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAccountType('Student')}
+                  className={`py-1.5 px-3 rounded-xl text-xs font-bold border transition-colors cursor-pointer inline-flex items-center justify-center gap-1 ${
+                    accountType === 'Student'
+                      ? 'bg-emerald-600 text-white border-emerald-600'
+                      : 'border-[#FABFD7] dark:border-[#2D2D3A] text-[#5D6581] dark:text-[#A1A1AA]'
+                  }`}
+                >
+                  <GraduationCap className="w-3.5 h-3.5" />
+                  <span>Student (10% Off)</span>
+                </button>
+              </div>
+            )}
           </div>
         )}
 
@@ -435,6 +508,41 @@ export const AuthPage: React.FC = () => {
                 maxLength={6}
                 className="w-full px-4 py-2.5 rounded-2xl border border-[#FABFD7] dark:border-[#2D2D3A] bg-white dark:bg-[#121216] text-sm text-[#071C46] dark:text-white font-mono"
               />
+            </div>
+          )}
+
+          {signup && roleId === 1 && accountType === 'Student' && !(method === 'phone' && smsCodeSent) && (
+            <div className="p-3 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 space-y-2">
+              <div className="flex items-center gap-1.5 text-[11px] font-extrabold text-emerald-700 dark:text-emerald-300">
+                <GraduationCap className="w-3.5 h-3.5" />
+                <span>Campus Student Verification</span>
+              </div>
+              <input
+                type="text"
+                value={university}
+                onChange={(e) => setUniversity(e.target.value)}
+                placeholder="University (e.g. Universiti Malaya)"
+                aria-label="University name"
+                className="w-full px-3.5 py-2 rounded-xl border border-[#FABFD7] dark:border-[#2D2D3A] bg-white dark:bg-[#121216] text-xs"
+              />
+              <div className="grid grid-cols-2 gap-2">
+                <input
+                  type="email"
+                  value={studentEmail}
+                  onChange={(e) => setStudentEmail(e.target.value)}
+                  placeholder="Student email (.edu.my)"
+                  aria-label="Student email"
+                  className="px-3 py-2 rounded-xl border border-[#FABFD7] dark:border-[#2D2D3A] bg-white dark:bg-[#121216] text-xs"
+                />
+                <input
+                  type="text"
+                  value={studentId}
+                  onChange={(e) => setStudentId(e.target.value)}
+                  placeholder="Student ID (UM240189)"
+                  aria-label="Student ID"
+                  className="px-3 py-2 rounded-xl border border-[#FABFD7] dark:border-[#2D2D3A] bg-white dark:bg-[#121216] text-xs font-mono"
+                />
+              </div>
             </div>
           )}
 

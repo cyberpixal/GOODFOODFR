@@ -127,7 +127,7 @@ export const MagneticBottomDock: React.FC<MagneticBottomDockProps> = ({
         aria-label="Customer bottom magnetic dock"
         onPointerMove={handlePointerMove}
         onPointerLeave={() => setPointerX(null)}
-        className="pointer-events-auto flex items-center justify-around gap-1 sm:gap-2 px-3 py-2 rounded-full bg-white/95 dark:bg-[#1C1C24]/95 backdrop-blur-md border border-[#FABFD7] dark:border-[#2D2D3A] shadow-xl w-full max-w-[540px]"
+        className="pointer-events-auto flex items-center justify-between gap-0.5 sm:gap-2 px-2 sm:px-3 py-2 rounded-full bg-white/95 dark:bg-[#1C1C24]/95 backdrop-blur-md border border-[#FABFD7] dark:border-[#2D2D3A] shadow-xl w-full max-w-[580px]"
       >
         {items.map((item, idx) => {
           const active = item.id === activeId;
@@ -141,7 +141,7 @@ export const MagneticBottomDock: React.FC<MagneticBottomDockProps> = ({
               style={{
                 transform: `translateY(${liftY.toFixed(1)}px) scale(${sc.toFixed(3)})`,
               }}
-              className={`relative flex flex-col items-center justify-center min-w-[60px] py-1.5 px-2.5 rounded-full transition-transform duration-100 ease-out cursor-pointer focus-visible:outline-2 focus-visible:outline-[#F5297F] ${
+              className={`relative flex-1 min-w-0 flex flex-col items-center justify-center py-1.5 px-1 sm:px-2.5 rounded-full transition-transform duration-100 ease-out cursor-pointer focus-visible:outline-2 focus-visible:outline-[#F5297F] ${
                 active
                   ? 'bg-[#F5297F] text-white shadow-md'
                   : 'text-[#5D6581] dark:text-[#A1A1AA] hover:text-[#071C46] dark:hover:text-white'
@@ -155,7 +155,7 @@ export const MagneticBottomDock: React.FC<MagneticBottomDockProps> = ({
                   </span>
                 )}
               </span>
-              <span className="text-[11px] font-semibold mt-0.5 whitespace-nowrap">
+              <span className="text-[10px] sm:text-[11px] font-semibold mt-0.5 whitespace-nowrap truncate max-w-full">
                 {item.label}
               </span>
             </button>

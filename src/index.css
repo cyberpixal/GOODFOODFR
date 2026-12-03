@@ -135,11 +135,11 @@
 }
 
 .gf-poster-up {
-  animation: gf-scroll-up 48s linear infinite;
+  animation: gf-scroll-up 70s linear infinite;
 }
 
 .gf-poster-down {
-  animation: gf-scroll-down 48s linear infinite;
+  animation: gf-scroll-down 70s linear infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {

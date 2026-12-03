@@ -32,6 +32,24 @@ export const TICKET_STATUSES: TicketStatus[] = ['Open', 'In progress', 'Resolved
 
 export type OrderMode = 'Delivery' | 'Dine In' | 'Self Collect';
 
+export type DietaryLabel = 'Halal' | 'Vegetarian' | 'Non-Halal';
+export const DIETARY_LABELS: DietaryLabel[] = ['Halal', 'Vegetarian', 'Non-Halal'];
+
+export type MembershipTier = 'None' | 'GOODFOOD+';
+export type MembershipPlan = 'Monthly' | 'Annual';
+
+export type StudentVerificationStatus = 'Unverified' | 'Pending' | 'Verified';
+
+export interface StudentVerification {
+  status: StudentVerificationStatus;
+  university: string;
+  studentEmail: string;
+  studentId: string;
+  pendingCode?: string;
+  verifiedAt?: string;
+  cardProofName?: string;
+}
+
 export interface AppUser {
   id: number;
   name: string;
@@ -49,6 +67,12 @@ export interface AppUser {
   bio: string;
   emoji: string;
   color: string;
+  dietaryPref?: 'All' | DietaryLabel;
+  accountType?: 'Standard' | 'Student';
+  membershipTier?: MembershipTier;
+  membershipPlan?: MembershipPlan;
+  membershipExpiresAt?: string;
+  studentVerification?: StudentVerification;
 }
 
 export interface Restaurant {
@@ -74,6 +98,7 @@ export interface MenuItem {
   restId: number;
   name: string;
   category: string;
+  dietary: DietaryLabel;
   description: string;
   price: number;
   available: boolean;
@@ -134,6 +159,32 @@ export interface Payment {
   date: string;
 }
 
+export type CashLogType =
+  | 'COD Collection'
+  | 'Rider Settlement'
+  | 'Cash Refund'
+  | 'Manual Adjustment';
+
+export const CASH_LOG_TYPES: CashLogType[] = [
+  'COD Collection',
+  'Rider Settlement',
+  'Cash Refund',
+  'Manual Adjustment',
+];
+
+export interface CashLogEntry {
+  id: number;
+  type: CashLogType;
+  amount: number;
+  orderId?: number;
+  deliveryId?: number;
+  riderName?: string;
+  actorName: string;
+  note: string;
+  date: string;
+  time: string;
+}
+
 export type DeliveryHandoffType =
   | 'Handed to customer'
   | 'Left at doorstep'
@@ -164,19 +215,128 @@ export type FeedbackCategory =
   | 'Food Quality'
   | 'Delivery Speed'
   | 'Packaging'
-  | 'App Experience';
+  | 'App Experience'
+  | 'Constructive Criticism';
+
+export const FEEDBACK_CATEGORIES: FeedbackCategory[] = [
+  'Food Quality',
+  'Constructive Criticism',
+  'Packaging',
+  'Delivery Speed',
+  'App Experience',
+];
+
+export type FeedbackTarget = 'Restaurant' | 'Support Team' | 'Both';
 
 export interface CustomerFeedback {
   id: number;
   userId: number;
   userName: string;
+  userEmoji?: string;
   orderId?: number;
   dishId?: number;
+  restId?: number;
+  target?: FeedbackTarget;
   rating: number;
   category: FeedbackCategory;
   comment: string;
   date: string;
   staffReply?: string;
+  restaurantReply?: string;
+  restaurantActioned?: boolean;
+}
+
+export type CommunityTopic =
+  | 'Dish Talk'
+  | 'Recipe Share'
+  | 'Location Spot'
+  | 'Hidden Gem'
+  | 'Dietary Tip';
+export const COMMUNITY_TOPICS: CommunityTopic[] = [
+  'Dish Talk',
+  'Recipe Share',
+  'Location Spot',
+  'Hidden Gem',
+  'Dietary Tip',
+];
+
+export const KL_LOCATIONS = [
+  'KLCC / Jalan Ampang',
+  'Bukit Bintang',
+  'Bangsar South / UM',
+  'KL Sentral',
+  'Subang / Sunway',
+  'Cheras',
+] as const;
+
+export interface CommunityRecipe {
+  prepMinutes: number;
+  servings: number;
+  ingredients: string[];
+  steps: string[];
+}
+
+export interface CommunityReply {
+  id: string;
+  authorId: number;
+  authorName: string;
+  authorRole: string;
+  authorEmoji: string;
+  body: string;
+  createdAt: string;
+}
+
+export interface CommunityPost {
+  id: number;
+  authorId: number;
+  authorName: string;
+  authorRole: string;
+  authorEmoji: string;
+  authorMember?: boolean;
+  authorVerifiedStudent?: boolean;
+  topic: CommunityTopic;
+  locationArea: string;
+  dishId?: number;
+  title: string;
+  body: string;
+  recipe?: CommunityRecipe;
+  likedByUserIds: number[];
+  createdAt: string;
+  replies: CommunityReply[];
+}
+
+export interface CustomerChatMessage {
+  id: number;
+  authorId: number;
+  authorName: string;
+  authorRole: string;
+  authorEmoji: string;
+  authorMember?: boolean;
+  authorVerifiedStudent?: boolean;
+  text: string;
+  recommendedDishId?: number;
+  recipeTitle?: string;
+  recipeNote?: string;
+  createdAt: string;
+}
+
+export type CrashLogSeverity = 'Critical' | 'Error' | 'Warning';
+export const CRASH_LOG_SEVERITIES: CrashLogSeverity[] = ['Critical', 'Error', 'Warning'];
+export type CrashLogStatus = 'Open' | 'Investigating' | 'Resolved';
+
+export interface CrashLogEntry {
+  id: number;
+  code: string;
+  severity: CrashLogSeverity;
+  table: string;
+  operation: string;
+  message: string;
+  stackSummary: string;
+  date: string;
+  timestamp: string;
+  status: CrashLogStatus;
+  resolvedBy?: string;
+  resolutionNote?: string;
 }
 
 export interface TicketReply {

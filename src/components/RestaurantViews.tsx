@@ -1,19 +1,39 @@
 import React, { useState } from 'react';
 import {
   BookOpen,
+  CheckCircle2,
   ChefHat,
   Clock,
   Edit3,
+  MessageSquare,
   Plus,
   Search,
+  Send,
+  Star,
   Store,
   Trash2,
   UtensilsCrossed,
 } from 'lucide-react';
 import { useGoodFood } from '../store/GoodFoodContext';
-import { rm } from '../store/logic';
-import { IMG_CHICKEN_RICE, IMG_FRIED_NOODLES, IMG_NASI_LEMAK } from '../store/seed';
-import { ORDER_STATUSES, type MenuItem, type OrderStatus } from '../store/types';
+import { computeFeedbackStats, rm } from '../store/logic';
+import {
+  IMG_BACON_BURGER,
+  IMG_CHICKEN_RICE,
+  IMG_CHOCO_SHAKE,
+  IMG_FRIED_NOODLES,
+  IMG_MANGO_JUICE,
+  IMG_NASI_LEMAK,
+  IMG_PEACH_SODA,
+  IMG_TEH_TARIK,
+  IMG_VEG_BOWL,
+} from '../store/seed';
+import {
+  DIETARY_LABELS,
+  ORDER_STATUSES,
+  type DietaryLabel,
+  type MenuItem,
+  type OrderStatus,
+} from '../store/types';
 
 export const RestaurantOrdersView: React.FC = () => {
   const { orders, users, menu, setOrderStatus } = useGoodFood();
@@ -125,6 +145,7 @@ export const MenuManagementView: React.FC = () => {
 
   const [name, setName] = useState('');
   const [category, setCategory] = useState('Rice Bowls');
+  const [dietary, setDietary] = useState<DietaryLabel>('Halal');
   const [desc, setDesc] = useState('');
   const [price, setPrice] = useState('12.50');
   const [imageUrl, setImageUrl] = useState(IMG_CHICKEN_RICE);
@@ -134,6 +155,7 @@ export const MenuManagementView: React.FC = () => {
     setCreating(true);
     setName('');
     setCategory('Rice Bowls');
+    setDietary('Halal');
     setDesc('');
     setPrice('12.50');
     setImageUrl(IMG_NASI_LEMAK);
@@ -144,6 +166,7 @@ export const MenuManagementView: React.FC = () => {
     setEditing(m);
     setName(m.name);
     setCategory(m.category);
+    setDietary(m.dietary);
     setDesc(m.description);
     setPrice(m.price.toFixed(2));
     setImageUrl(m.imageUrl);
@@ -157,6 +180,7 @@ export const MenuManagementView: React.FC = () => {
       updateMenuItem(editing.id, {
         name: name.trim(),
         category: category.trim() || 'Mains',
+        dietary,
         description: desc.trim(),
         price: numPrice,
         imageUrl,
@@ -167,12 +191,13 @@ export const MenuManagementView: React.FC = () => {
         restId: restaurants[0]?.id ?? 1,
         name: name.trim(),
         category: category.trim() || 'Mains',
+        dietary,
         description: desc.trim(),
         price: numPrice,
         available: true,
         imageUrl,
-        calories: 580,
-        prepTime: '15 min',
+        calories: category.toLowerCase() === 'drinks' ? 160 : 580,
+        prepTime: category.toLowerCase() === 'drinks' ? '5 min' : '15 min',
         addons: [],
       });
       setCreating(false);
@@ -223,7 +248,8 @@ export const MenuManagementView: React.FC = () => {
                 {m.name}
               </div>
               <div className="text-xs text-[#5D6581] dark:text-[#A1A1AA]">
-                {m.category} · <span className="font-mono font-bold text-[#F5297F]">{rm(m.price)}</span>
+                {m.category} · <span className="font-bold">{m.dietary}</span> ·{' '}
+                <span className="font-mono font-bold text-[#F5297F]">{rm(m.price)}</span>
               </div>
               <div className="text-[11px] text-[#5D6581] dark:text-[#A1A1AA] truncate">
                 {m.description}
@@ -284,14 +310,26 @@ export const MenuManagementView: React.FC = () => {
               required
               className="w-full px-4 py-2 rounded-2xl border border-[#FABFD7] dark:border-[#2D2D3A] bg-white dark:bg-[#121216] text-sm"
             />
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-3 gap-2">
               <input
                 type="text"
                 value={category}
                 onChange={(e) => setCategory(e.target.value)}
                 placeholder="Category"
-                className="px-4 py-2 rounded-2xl border border-[#FABFD7] dark:border-[#2D2D3A] bg-white dark:bg-[#121216] text-sm"
+                className="px-3 py-2 rounded-2xl border border-[#FABFD7] dark:border-[#2D2D3A] bg-white dark:bg-[#121216] text-sm"
               />
+              <select
+                aria-label="Dietary label"
+                value={dietary}
+                onChange={(e) => setDietary(e.target.value as DietaryLabel)}
+                className="px-3 py-2 rounded-2xl border border-[#FABFD7] dark:border-[#2D2D3A] bg-white dark:bg-[#121216] text-sm font-bold"
+              >
+                {DIETARY_LABELS.map((dl) => (
+                  <option key={dl} value={dl}>
+                    {dl}
+                  </option>
+                ))}
+              </select>
               <input
                 type="number"
                 step="0.10"
@@ -300,7 +338,7 @@ export const MenuManagementView: React.FC = () => {
                 onChange={(e) => setPrice(e.target.value)}
                 placeholder="Price (RM)"
                 required
-                className="px-4 py-2 rounded-2xl border border-[#FABFD7] dark:border-[#2D2D3A] bg-white dark:bg-[#121216] text-sm font-mono"
+                className="px-3 py-2 rounded-2xl border border-[#FABFD7] dark:border-[#2D2D3A] bg-white dark:bg-[#121216] text-sm font-mono"
               />
             </div>
             <textarea
@@ -316,9 +354,15 @@ export const MenuManagementView: React.FC = () => {
               aria-label="Dish photo preset"
               className="w-full px-4 py-2 rounded-2xl border border-[#FABFD7] dark:border-[#2D2D3A] bg-white dark:bg-[#121216] text-sm"
             >
-              <option value={IMG_CHICKEN_RICE}>Photo: Chicken Rice</option>
-              <option value={IMG_FRIED_NOODLES}>Photo: Fried Noodles</option>
-              <option value={IMG_NASI_LEMAK}>Photo: Nasi Lemak</option>
+              <option value={IMG_CHICKEN_RICE}>Photo: Chicken Rice (Halal)</option>
+              <option value={IMG_FRIED_NOODLES}>Photo: Fried Noodles (Halal)</option>
+              <option value={IMG_NASI_LEMAK}>Photo: Nasi Lemak (Halal)</option>
+              <option value={IMG_VEG_BOWL}>Photo: Paneer Veg Bowl (Vegetarian)</option>
+              <option value={IMG_BACON_BURGER}>Photo: Bacon Cheeseburger (Non-Halal)</option>
+              <option value={IMG_TEH_TARIK}>Photo: Teh Tarik (Drink)</option>
+              <option value={IMG_MANGO_JUICE}>Photo: Mango Juice (Drink)</option>
+              <option value={IMG_PEACH_SODA}>Photo: White Peach Soda (Drink)</option>
+              <option value={IMG_CHOCO_SHAKE}>Photo: Choco Milkshake (Drink)</option>
             </select>
             <div className="flex justify-end gap-2 pt-2">
               <button
@@ -589,6 +633,156 @@ export const RestaurantsView: React.FC<{ onGoMenu: () => void }> = ({ onGoMenu }
           </div>
         </div>
       ))}
+    </div>
+  );
+};
+
+export const RestaurantFeedbackView: React.FC = () => {
+  const { feedback, menu, replyFeedback } = useGoodFood();
+  const [filter, setFilter] = useState<'All' | 'Constructive' | 'Needs Reply' | 'Actioned'>('All');
+  const [replyDrafts, setReplyDrafts] = useState<Record<number, string>>({});
+
+  const kitchenFeedback = feedback.filter(
+    (f) => f.target === 'Restaurant' || f.target === 'Both' || Boolean(f.dishId),
+  );
+  const stats = computeFeedbackStats(kitchenFeedback);
+  const constructiveCount = kitchenFeedback.filter(
+    (f) => f.category === 'Constructive Criticism',
+  ).length;
+  const actionedCount = kitchenFeedback.filter((f) => f.restaurantActioned).length;
+
+  const visible = kitchenFeedback.filter((f) => {
+    if (filter === 'Constructive') return f.category === 'Constructive Criticism';
+    if (filter === 'Needs Reply') return !f.restaurantReply;
+    if (filter === 'Actioned') return Boolean(f.restaurantActioned);
+    return true;
+  });
+
+  return (
+    <div className="space-y-5">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        {[
+          { label: 'Kitchen Rating', value: `${stats.average.toFixed(1)} / 5` },
+          { label: 'Total Dish Reviews', value: String(stats.count) },
+          { label: 'Constructive Criticism', value: String(constructiveCount) },
+          { label: 'Actioned In Kitchen', value: String(actionedCount) },
+        ].map((kpi) => (
+          <div
+            key={kpi.label}
+            className="p-4 rounded-3xl bg-white dark:bg-[#1C1C24] border border-[#FABFD7] dark:border-[#2D2D3A]"
+          >
+            <div className="text-2xl font-extrabold font-mono text-[#071C46] dark:text-white">
+              {kpi.value}
+            </div>
+            <div className="text-xs text-[#5D6581] dark:text-[#A1A1AA]">{kpi.label}</div>
+          </div>
+        ))}
+      </div>
+
+      <div className="flex flex-wrap gap-2">
+        {(['All', 'Constructive', 'Needs Reply', 'Actioned'] as const).map((tab) => (
+          <button
+            key={tab}
+            type="button"
+            onClick={() => setFilter(tab)}
+            className={`px-3.5 py-1.5 rounded-full text-xs font-bold cursor-pointer ${
+              filter === tab
+                ? 'bg-[#071C46] text-white dark:bg-[#F5297F]'
+                : 'bg-[#FAE3EB]/70 dark:bg-[#1C1C24] border border-[#FABFD7]/50 dark:border-[#2D2D3A]'
+            }`}
+          >
+            {tab}
+          </button>
+        ))}
+      </div>
+
+      <div className="space-y-3">
+        {visible.length === 0 ? (
+          <div className="p-8 rounded-3xl bg-white dark:bg-[#1C1C24] border border-[#FABFD7] dark:border-[#2D2D3A] text-center text-sm text-[#5D6581] dark:text-[#A1A1AA]">
+            No customer feedback in this filter.
+          </div>
+        ) : (
+          visible.map((f) => {
+            const dish = f.dishId ? menu.find((m) => m.id === f.dishId) : undefined;
+            return (
+              <article
+                key={f.id}
+                className="p-5 rounded-3xl bg-white dark:bg-[#1C1C24] border border-[#FABFD7]/80 dark:border-[#2D2D3A] space-y-3"
+              >
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2 text-xs font-bold">
+                      <span className="text-[#F5297F]">{f.category}</span>
+                      <span>·</span>
+                      <span className="text-[#071C46] dark:text-white">
+                        {dish ? `Dish: ${dish.name}` : 'Kitchen Feedback'}
+                      </span>
+                      {f.orderId && (
+                        <>
+                          <span>·</span>
+                          <span className="font-mono">Order #{f.orderId}</span>
+                        </>
+                      )}
+                    </div>
+                    <div className="text-sm font-extrabold text-[#071C46] dark:text-white mt-0.5">
+                      {f.userEmoji || '😋'} {f.userName}
+                      <span className="text-xs font-normal text-[#5D6581] dark:text-[#A1A1AA] ml-2">
+                        {f.date}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <span className="inline-flex items-center gap-1 text-xs font-extrabold text-[#F5297F]">
+                      <Star className="w-3.5 h-3.5 fill-[#F5297F]" />
+                      {f.rating}/5
+                    </span>
+                    {f.restaurantActioned && (
+                      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 text-[11px] font-bold">
+                        <CheckCircle2 className="w-3 h-3" /> Actioned
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                <p className="text-sm text-[#071C46] dark:text-[#E2E8F0]">{f.comment}</p>
+
+                {f.restaurantReply && (
+                  <div className="p-3 rounded-2xl bg-emerald-500/10 text-xs text-emerald-800 dark:text-emerald-300">
+                    <span className="font-bold">Kitchen Response:</span> {f.restaurantReply}
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  <input
+                    type="text"
+                    value={replyDrafts[f.id] ?? ''}
+                    onChange={(e) =>
+                      setReplyDrafts((prev) => ({ ...prev, [f.id]: e.target.value }))
+                    }
+                    placeholder="Reply to customer & log kitchen improvement..."
+                    aria-label={`Kitchen reply for feedback #${f.id}`}
+                    className="flex-1 min-w-[200px] px-4 py-2 rounded-full border border-[#FABFD7] dark:border-[#2D2D3A] bg-white dark:bg-[#121216] text-xs"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const text = replyDrafts[f.id] ?? '';
+                      if (!text.trim()) return;
+                      replyFeedback(f.id, text, true);
+                      setReplyDrafts((prev) => ({ ...prev, [f.id]: '' }));
+                    }}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#F5297F] text-white text-xs font-bold cursor-pointer"
+                  >
+                    <Send className="w-3.5 h-3.5" />
+                    <span>Reply & Mark Actioned</span>
+                  </button>
+                </div>
+              </article>
+            );
+          })
+        )}
+      </div>
     </div>
   );
 };

@@ -1,4 +1,18 @@
-import type { CustomerFeedback, DeliveryStatus, Order, OrderMode, Promo } from './types';
+import type {
+  AppUser,
+  CashLogEntry,
+  CrashLogEntry,
+  CustomerFeedback,
+  Delivery,
+  DeliveryStatus,
+  DietaryLabel,
+  MembershipPlan,
+  MenuItem,
+  Order,
+  OrderMode,
+  Payment,
+  Promo,
+} from './types';
 
 export function rm(value: number): string {
   return `RM ${value.toFixed(2)}`;
@@ -131,14 +145,31 @@ export function calculateQuote(params: {
   subtotal: number;
   mode: OrderMode;
   promo?: Promo | null;
-}): { subtotal: number; discount: number; deliveryFee: number; total: number } {
-  const baseDeliveryFee = params.mode === 'Delivery' && params.subtotal > 0 ? 4.0 : 0.0;
+  isMember?: boolean;
+  isVerifiedStudent?: boolean;
+}): {
+  subtotal: number;
+  promoDiscount: number;
+  memberDiscount: number;
+  studentDiscount: number;
+  discount: number;
+  deliveryFee: number;
+  total: number;
+} {
+  const cleanSub = Number(Math.max(0, params.subtotal).toFixed(2));
+  const baseDeliveryFee = params.mode === 'Delivery' && cleanSub > 0 ? 4.0 : 0.0;
   const promo = params.promo && isPromoValid(params.promo) ? params.promo : null;
-  const discount = promo ? Number(((params.subtotal * promo.pct) / 100).toFixed(2)) : 0;
-  const deliveryFee = promo?.freeDelivery ? 0.0 : baseDeliveryFee;
-  const total = Number(Math.max(0, params.subtotal - discount + deliveryFee).toFixed(2));
+  const promoDiscount = promo ? Number(((cleanSub * promo.pct) / 100).toFixed(2)) : 0;
+  const memberDiscount = params.isMember ? Number((cleanSub * 0.05).toFixed(2)) : 0;
+  const studentDiscount = params.isVerifiedStudent ? Number((cleanSub * 0.1).toFixed(2)) : 0;
+  const discount = Number(Math.min(cleanSub, promoDiscount + memberDiscount + studentDiscount).toFixed(2));
+  const deliveryFee = promo?.freeDelivery || params.isMember ? 0.0 : baseDeliveryFee;
+  const total = Number(Math.max(0, cleanSub - discount + deliveryFee).toFixed(2));
   return {
-    subtotal: Number(params.subtotal.toFixed(2)),
+    subtotal: cleanSub,
+    promoDiscount,
+    memberDiscount,
+    studentDiscount,
     discount,
     deliveryFee,
     total,
@@ -324,4 +355,234 @@ export function formatProofSummary(delivery: {
   }
   return parts.length > 0 ? parts.join(' · ') : 'No proof photos attached yet';
 }
+
+export function filterMenuByDietary(
+  items: MenuItem[],
+  dietaryFilter: 'All' | DietaryLabel,
+): MenuItem[] {
+  if (dietaryFilter === 'All') return items;
+  return items.filter((item) => item.dietary === dietaryFilter);
+}
+
+const ACCREDITED_STUDENT_DOMAINS = [
+  '.edu',
+  '.edu.my',
+  '.ac.uk',
+  '.ac.jp',
+  '.ac.id',
+  '.edu.sg',
+  '.edu.au',
+  'siswa.',
+  'student.',
+  'utm.my',
+];
+
+export function validateStudentVerificationInput(params: {
+  university: string;
+  studentEmail: string;
+  studentId: string;
+}): { ok: boolean; error: string } {
+  const uni = params.university.trim();
+  const email = params.studentEmail.trim().toLowerCase();
+  const sid = params.studentId.trim();
+
+  if (uni.length < 3) {
+    return { ok: false, error: 'Enter your full university or college name.' };
+  }
+  const emailParts = email.split('@');
+  if (emailParts.length !== 2 || !emailParts[0] || !emailParts[1].includes('.')) {
+    return { ok: false, error: 'Enter a valid university email address.' };
+  }
+  const domain = emailParts[1];
+  const isAcademic = ACCREDITED_STUDENT_DOMAINS.some(
+    (suffix) => domain.endsWith(suffix) || domain.includes(suffix),
+  );
+  if (!isAcademic) {
+    return {
+      ok: false,
+      error: 'Use an official student email ending in .edu, .edu.my, .ac.uk, or your campus student domain.',
+    };
+  }
+  if (!/^[A-Za-z0-9-]{5,18}$/.test(sid)) {
+    return {
+      ok: false,
+      error: 'Student ID must be 5–18 alphanumeric characters (e.g. UM240189).',
+    };
+  }
+  return { ok: true, error: '' };
+}
+
+export function getMembershipPrice(plan: MembershipPlan, isVerifiedStudent: boolean): number {
+  if (plan === 'Monthly') return isVerifiedStudent ? 4.9 : 9.9;
+  return isVerifiedStudent ? 45.0 : 89.0;
+}
+
+export function computeCashLogSummary(
+  cashLogs: CashLogEntry[],
+  payments: Payment[],
+): {
+  codCollected: number;
+  riderSettlements: number;
+  cashRefunds: number;
+  manualAdjustments: number;
+  netCashBalance: number;
+  pendingCod: number;
+} {
+  let codCollected = 0;
+  let riderSettlements = 0;
+  let cashRefunds = 0;
+  let manualAdjustments = 0;
+  let netCashBalance = 0;
+
+  for (const log of cashLogs) {
+    netCashBalance += log.amount;
+    if (log.type === 'COD Collection') codCollected += log.amount;
+    else if (log.type === 'Rider Settlement') riderSettlements += log.amount;
+    else if (log.type === 'Cash Refund') cashRefunds += Math.abs(log.amount);
+    else manualAdjustments += log.amount;
+  }
+
+  const pendingCod = payments
+    .filter((p) => p.method === 'Cash on delivery' && p.status === 'Pending')
+    .reduce((sum, p) => sum + p.amount, 0);
+
+  return {
+    codCollected: Number(codCollected.toFixed(2)),
+    riderSettlements: Number(riderSettlements.toFixed(2)),
+    cashRefunds: Number(cashRefunds.toFixed(2)),
+    manualAdjustments: Number(manualAdjustments.toFixed(2)),
+    netCashBalance: Number(netCashBalance.toFixed(2)),
+    pendingCod: Number(pendingCod.toFixed(2)),
+  };
+}
+
+export function distributePostersToColumns(posters: string[], columnCount = 4): string[][] {
+  const cols: string[][] = Array.from({ length: Math.max(1, columnCount) }, () => []);
+  posters.forEach((src, index) => {
+    cols[index % cols.length].push(src);
+  });
+  return cols;
+}
+
+export function getBestsellingMenuItems(
+  menu: MenuItem[],
+  orders: Order[],
+  dietaryFilter: 'All' | DietaryLabel = 'All',
+  limit = 5,
+): Array<MenuItem & { soldCount: number }> {
+  const sold = getUnitsSold(orders);
+  return filterMenuByDietary(menu, dietaryFilter)
+    .filter((m) => m.available)
+    .map((m) => ({ ...m, soldCount: sold[m.id] ?? 0 }))
+    .sort((a, b) => b.soldCount - a.soldCount || a.id - b.id)
+    .slice(0, Math.max(1, limit));
+}
+
+export function computeCrashLogSummary(crashLogs: CrashLogEntry[]): {
+  total: number;
+  open: number;
+  investigating: number;
+  resolved: number;
+  criticalOpen: number;
+  lastIncident: string;
+} {
+  let open = 0;
+  let investigating = 0;
+  let resolved = 0;
+  let criticalOpen = 0;
+
+  for (const log of crashLogs) {
+    if (log.status === 'Open') {
+      open += 1;
+      if (log.severity === 'Critical') criticalOpen += 1;
+    } else if (log.status === 'Investigating') {
+      investigating += 1;
+      if (log.severity === 'Critical') criticalOpen += 1;
+    } else {
+      resolved += 1;
+    }
+  }
+
+  return {
+    total: crashLogs.length,
+    open,
+    investigating,
+    resolved,
+    criticalOpen,
+    lastIncident: crashLogs[0] ? `${crashLogs[0].date} · ${crashLogs[0].timestamp}` : 'None',
+  };
+}
+
+export function detectDatabaseAnomalies(params: {
+  users: AppUser[];
+  menu: MenuItem[];
+  orders: Order[];
+  payments: Payment[];
+  deliveries: Delivery[];
+}): Array<{ table: string; code: string; severity: 'Critical' | 'Error' | 'Warning'; message: string }> {
+  const userIds = new Set(params.users.map((u) => u.id));
+  const menuIds = new Set(params.menu.map((m) => m.id));
+  const orderIds = new Set(params.orders.map((o) => o.id));
+  const issues: Array<{
+    table: string;
+    code: string;
+    severity: 'Critical' | 'Error' | 'Warning';
+    message: string;
+  }> = [];
+
+  for (const order of params.orders) {
+    if (!userIds.has(order.customerId)) {
+      issues.push({
+        table: 'Orders',
+        code: 'FK_ORPHAN_CUSTOMER',
+        severity: 'Error',
+        message: `Order #${order.id} references missing customerId #${order.customerId}.`,
+      });
+    }
+    for (const line of order.lines) {
+      if (!menuIds.has(line.itemId)) {
+        issues.push({
+          table: 'Orders',
+          code: 'FK_MISSING_MENU_ITEM',
+          severity: 'Warning',
+          message: `Order #${order.id} references removed menu item #${line.itemId}.`,
+        });
+      }
+    }
+  }
+
+  for (const pay of params.payments) {
+    if (!orderIds.has(pay.orderId)) {
+      issues.push({
+        table: 'Payments',
+        code: 'FK_ORPHAN_PAYMENT',
+        severity: 'Critical',
+        message: `Payment #${pay.id} references nonexistent Order #${pay.orderId}.`,
+      });
+    }
+  }
+
+  for (const del of params.deliveries) {
+    if (!orderIds.has(del.orderId)) {
+      issues.push({
+        table: 'Deliveries',
+        code: 'FK_ORPHAN_DELIVERY',
+        severity: 'Error',
+        message: `Delivery #${del.id} references nonexistent Order #${del.orderId}.`,
+      });
+    }
+    if (!userIds.has(del.riderUserId)) {
+      issues.push({
+        table: 'Deliveries',
+        code: 'FK_ORPHAN_RIDER',
+        severity: 'Warning',
+        message: `Delivery #${del.id} assigned to missing rider #${del.riderUserId}.`,
+      });
+    }
+  }
+
+  return issues;
+}
+
+
 

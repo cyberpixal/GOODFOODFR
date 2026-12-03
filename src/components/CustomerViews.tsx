@@ -13,6 +13,7 @@ import {
   LifeBuoy,
   LogOut,
   MapPin,
+  MessageSquare,
   Minus,
   Plus,
   ReceiptText,
@@ -25,16 +26,38 @@ import {
   X,
 } from 'lucide-react';
 import { useGoodFood } from '../store/GoodFoodContext';
-import { formatProofSummary, getUnitsSold, isPromoValid, rm } from '../store/logic';
+import {
+  computeFeedbackStats,
+  filterMenuByDietary,
+  formatProofSummary,
+  getUnitsSold,
+  isPromoValid,
+  rm,
+} from '../store/logic';
 import { IMG_HERO_FEAST } from '../store/seed';
-import type { Delivery, MenuItem, Order, OrderStatus } from '../store/types';
+import {
+  DIETARY_LABELS,
+  FEEDBACK_CATEGORIES,
+  type Delivery,
+  type DietaryLabel,
+  type FeedbackCategory,
+  type FeedbackTarget,
+  type MenuItem,
+  type Order,
+  type OrderStatus,
+} from '../store/types';
+import { AccountProfileView } from './AccountProfileView';
 import { CheckoutModal } from './CheckoutModal';
+import { CommunitySpaceView } from './CommunitySpaceView';
+import { CustomerSupportAndFeedbackView } from './CustomerSupportAndFeedbackView';
 import { DayNightSwitch } from './DayNightSwitch';
+import { FoodRecommenderBot } from './FoodRecommenderBot';
 import { GoodFoodLogo } from './GoodFoodLogo';
 import { MagneticBottomDock, type DockNavItem } from './MagneticDock';
+import { MembershipAndStudentPanel } from './MembershipAndStudentPanel';
 import { ProofViewerModal } from './ProofOfDeliveryModal';
 
-type CustomerTab = 'home' | 'menu' | 'orders' | 'offers' | 'profile' | 'support';
+type CustomerTab = 'home' | 'menu' | 'community' | 'orders' | 'offers' | 'profile' | 'support';
 
 const TRACKING_STEPS: OrderStatus[] = [
   'Pending',
@@ -42,6 +65,12 @@ const TRACKING_STEPS: OrderStatus[] = [
   'Out for delivery',
   'Delivered',
 ];
+
+const DIETARY_TAG_CLASS: Record<DietaryLabel, string> = {
+  Halal: 'bg-emerald-600/90 text-white',
+  Vegetarian: 'bg-amber-600/90 text-white',
+  'Non-Halal': 'bg-rose-700/90 text-white',
+};
 
 export const CustomerShell: React.FC = () => {
   const {
@@ -54,6 +83,7 @@ export const CustomerShell: React.FC = () => {
     promos,
     tickets,
     payments,
+    feedback,
     cart,
     cartCount,
     cartSubtotal,
@@ -63,15 +93,14 @@ export const CustomerShell: React.FC = () => {
     setPromoPrefill,
     addToCart,
     toggleFavourite,
-    updateProfile,
-    createTicket,
-    logout,
+    submitFeedback,
     showToast,
   } = useGoodFood();
 
   const [tab, setTab] = useState<CustomerTab>('home');
   const [search, setSearch] = useState('');
   const [category, setCategory] = useState('All Items');
+  const [dietaryFilter, setDietaryFilter] = useState<'All' | DietaryLabel>(me?.dietaryPref ?? 'All');
   const [sortBy, setSortBy] = useState<'popular' | 'low' | 'high'>('popular');
   const [availableOnly, setAvailableOnly] = useState(true);
   const [restFilter, setRestFilter] = useState<number | null>(null);
@@ -83,19 +112,23 @@ export const CustomerShell: React.FC = () => {
   const [dishAddons, setDishAddons] = useState<string[]>([]);
   const [trackingOrder, setTrackingOrder] = useState<Order | null>(null);
   const [proofDelivery, setProofDelivery] = useState<Delivery | null>(null);
+  const [foodBotOpen, setFoodBotOpen] = useState(false);
 
-  // Support ticket state
-  const [ticketSub, setTicketSub] = useState('');
-  const [ticketMsg, setTicketMsg] = useState('');
+  // Dish review state (inside dish modal)
+  const [dishRating, setDishRating] = useState(5);
+  const [dishReviewCategory, setDishReviewCategory] = useState<FeedbackCategory>('Food Quality');
+  const [dishReviewComment, setDishReviewComment] = useState('');
 
-  // Profile edit state
-  const [bioDraft, setBioDraft] = useState(me?.bio ?? '');
-  const [addrDraft, setAddrDraft] = useState(me?.address ?? '');
+  // Order review modal state (from Orders tab)
+  const [reviewOrder, setReviewOrder] = useState<Order | null>(null);
+  const [orderRating, setOrderRating] = useState(5);
+  const [orderReviewCat, setOrderReviewCat] = useState<FeedbackCategory>('Food Quality');
+  const [orderReviewTarget, setOrderReviewTarget] = useState<FeedbackTarget>('Both');
+  const [orderReviewComment, setOrderReviewComment] = useState('');
 
   useEffect(() => {
-    setBioDraft(me?.bio ?? '');
-    setAddrDraft(me?.address ?? '');
-  }, [me?.id, me?.bio, me?.address]);
+    setDietaryFilter(me?.dietaryPref ?? 'All');
+  }, [me?.id, me?.dietaryPref]);
 
   const soldMap = useMemo(() => getUnitsSold(orders), [orders]);
   const myFavs = me ? favourites[me.id] ?? [] : [];
@@ -115,13 +148,14 @@ export const CustomerShell: React.FC = () => {
 
   const filteredMenu = useMemo(() => {
     const q = search.trim().toLowerCase();
-    const list = menu.filter((m) => {
+    const dietaryMatched = filterMenuByDietary(menu, dietaryFilter);
+    const list = dietaryMatched.filter((m) => {
       const restName = restaurants.find((r) => r.id === m.restId)?.name ?? '';
       return (
         (category === 'All Items' || m.category === category) &&
         (!availableOnly || m.available) &&
         (restFilter === null || m.restId === restFilter) &&
-        `${m.name} ${m.category} ${m.description} ${restName}`.toLowerCase().includes(q)
+        `${m.name} ${m.category} ${m.dietary} ${m.description} ${restName}`.toLowerCase().includes(q)
       );
     });
     list.sort((a, b) => {
@@ -130,7 +164,7 @@ export const CustomerShell: React.FC = () => {
       return (soldMap[b.id] ?? 0) - (soldMap[a.id] ?? 0) || a.id - b.id;
     });
     return list;
-  }, [menu, restaurants, category, availableOnly, restFilter, search, sortBy, soldMap]);
+  }, [menu, restaurants, category, dietaryFilter, availableOnly, restFilter, search, sortBy, soldMap]);
 
   const activeNotices = useMemo(
     () => [
@@ -164,6 +198,9 @@ export const CustomerShell: React.FC = () => {
     setSelectedDish(item);
     setDishQty(1);
     setDishAddons([]);
+    setDishRating(5);
+    setDishReviewCategory('Food Quality');
+    setDishReviewComment('');
   };
 
   const handleAddFromModal = () => {
@@ -175,6 +212,7 @@ export const CustomerShell: React.FC = () => {
   const dockItems: DockNavItem[] = [
     { id: 'home', label: 'Home', icon: <Home className="w-5 h-5" /> },
     { id: 'menu', label: 'Menu', icon: <LayoutGrid className="w-5 h-5" /> },
+    { id: 'community', label: 'Lounge', icon: <MessageSquare className="w-5 h-5" /> },
     {
       id: 'orders',
       label: 'Orders',
@@ -206,11 +244,12 @@ export const CustomerShell: React.FC = () => {
             <button
               type="button"
               onClick={() => setTab('support')}
-              aria-label="Customer Support"
-              title="Support Tickets"
-              className="p-2 sm:p-2.5 rounded-2xl bg-white dark:bg-[#1C1C24] border border-[#FABFD7]/70 dark:border-[#2D2D3A] text-[#071C46] dark:text-[#E2E8F0] hover:border-[#F5297F] cursor-pointer"
+              aria-label="AI Support and Feedback"
+              title="AI Support & Feedback"
+              className="inline-flex items-center gap-1.5 p-2 sm:px-3 sm:py-2 rounded-2xl bg-white dark:bg-[#1C1C24] border border-[#FABFD7]/70 dark:border-[#2D2D3A] text-[#071C46] dark:text-[#E2E8F0] hover:border-[#F5297F] cursor-pointer text-xs font-bold"
             >
-              <LifeBuoy className="w-4 h-4" />
+              <LifeBuoy className="w-4 h-4 text-[#F5297F]" />
+              <span className="hidden md:inline">AI Care</span>
             </button>
 
             <div className="relative">
@@ -384,6 +423,13 @@ export const CustomerShell: React.FC = () => {
                     >
                       Apply WELCOME10
                     </button>
+                    <button
+                      type="button"
+                      onClick={() => setFoodBotOpen(true)}
+                      className="px-4 py-2.5 rounded-full bg-[#FB9CBE] text-[#071C46] hover:bg-white text-xs font-extrabold cursor-pointer"
+                    >
+                      Ask FoodBot AI
+                    </button>
                   </div>
                 </div>
                 <div className="relative min-h-[200px] md:min-h-[250px]">
@@ -442,11 +488,40 @@ export const CustomerShell: React.FC = () => {
               })}
             </section>
 
+            {/* Dietary Classification Filter Strip */}
+            <section
+              aria-label="Dietary filter"
+              className="flex flex-wrap items-center justify-between gap-2"
+            >
+              <div className="flex flex-wrap items-center gap-1.5">
+                {(['All', ...DIETARY_LABELS] as const).map((label) => {
+                  const selected = dietaryFilter === label;
+                  return (
+                    <button
+                      key={label}
+                      type="button"
+                      onClick={() => setDietaryFilter(label)}
+                      className={`px-3.5 py-1.5 rounded-full text-xs font-bold transition-colors cursor-pointer ${
+                        selected
+                          ? 'bg-[#071C46] text-white dark:bg-[#F5297F]'
+                          : 'bg-white dark:bg-[#1C1C24] border border-[#FABFD7]/80 dark:border-[#2D2D3A] text-[#071C46] dark:text-[#E2E8F0] hover:border-[#F5297F]'
+                      }`}
+                    >
+                      {label === 'All' ? 'All Dietary' : label}
+                    </button>
+                  );
+                })}
+              </div>
+              <span className="text-xs font-semibold text-[#5D6581] dark:text-[#A1A1AA] tabular-nums">
+                {filteredMenu.length} {filteredMenu.length === 1 ? 'item' : 'items'}
+              </span>
+            </section>
+
             {/* Popular Dishes Grid */}
             <section>
               <div className="flex items-center justify-between mb-3">
                 <h2 className="text-lg font-extrabold text-[#071C46] dark:text-white">
-                  {category === 'All Items' ? 'Popular Dishes' : category}
+                  {category === 'All Items' ? 'Popular Dishes & Drinks' : category}
                 </h2>
                 {tab === 'home' && (
                   <button
@@ -463,13 +538,14 @@ export const CustomerShell: React.FC = () => {
               {filteredMenu.length === 0 ? (
                 <div className="p-8 rounded-3xl bg-white dark:bg-[#1C1C24] border border-[#FABFD7] dark:border-[#2D2D3A] text-center space-y-3">
                   <p className="text-sm text-[#5D6581] dark:text-[#A1A1AA]">
-                    No dishes match your search or filters.
+                    No dishes or drinks match your search or dietary filters.
                   </p>
                   <button
                     type="button"
                     onClick={() => {
                       setSearch('');
                       setCategory('All Items');
+                      setDietaryFilter('All');
                       setRestFilter(null);
                       setAvailableOnly(true);
                     }}
@@ -484,6 +560,7 @@ export const CustomerShell: React.FC = () => {
                     const isFav = myFavs.includes(item.id);
                     const inCartQty = cart[item.id]?.qty ?? 0;
                     const soldCount = soldMap[item.id] ?? 0;
+                    const ratingStats = computeFeedbackStats(feedback, item.id);
                     const restName =
                       restaurants.find((r) => r.id === item.restId)?.name ?? 'Pelita Restaurant';
 
@@ -506,6 +583,11 @@ export const CustomerShell: React.FC = () => {
                               className="w-full h-full object-cover"
                             />
                           </button>
+                          <span
+                            className={`absolute top-3 left-3 px-2.5 py-0.5 rounded-full text-[10px] font-extrabold tracking-wide shadow ${DIETARY_TAG_CLASS[item.dietary]}`}
+                          >
+                            {item.dietary}
+                          </span>
                           <button
                             type="button"
                             onClick={() => toggleFavourite(item.id)}
@@ -522,15 +604,18 @@ export const CustomerShell: React.FC = () => {
 
                         <div className="p-4 flex-1 flex flex-col justify-between gap-3">
                           <div>
-                            <div className="flex items-center gap-1.5 text-[11px] font-medium text-[#5D6581] dark:text-[#A1A1AA]">
-                              <span>{item.category}</span>
-                              <span>·</span>
-                              <span>{restName}</span>
-                              {!item.available && (
-                                <>
-                                  <span>·</span>
-                                  <span className="text-[#F5297F] font-bold">Sold out</span>
-                                </>
+                            <div className="flex items-center justify-between gap-2 text-[11px] font-medium text-[#5D6581] dark:text-[#A1A1AA]">
+                              <span className="truncate">
+                                {item.category} · {restName}
+                              </span>
+                              {ratingStats.count > 0 && (
+                                <span className="inline-flex items-center gap-0.5 font-bold text-[#071C46] dark:text-white shrink-0">
+                                  <Star className="w-3 h-3 text-[#F5297F] fill-[#F5297F]" />
+                                  <span className="tabular-nums">{ratingStats.average.toFixed(1)}</span>
+                                  <span className="text-[#5D6581] dark:text-[#A1A1AA]">
+                                    ({ratingStats.count})
+                                  </span>
+                                </span>
                               )}
                             </div>
                             <button
@@ -583,6 +668,9 @@ export const CustomerShell: React.FC = () => {
           </>
         )}
 
+        {/* Community Space Tab */}
+        {tab === 'community' && <CommunitySpaceView onSelectDish={openDishModal} />}
+
         {/* Orders & Live Tracking Tab */}
         {tab === 'orders' && (
           <section className="space-y-4">
@@ -621,6 +709,22 @@ export const CustomerShell: React.FC = () => {
                           <span className="text-xs font-bold px-3 py-1 rounded-full bg-[#FAE3EB] dark:bg-[#262632] text-[#071C46] dark:text-[#FB9CBE]">
                             {o.status}
                           </span>
+                          {o.status === 'Delivered' && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setReviewOrder(o);
+                                setOrderRating(5);
+                                setOrderReviewCat('Food Quality');
+                                setOrderReviewTarget('Both');
+                                setOrderReviewComment('');
+                              }}
+                              className="inline-flex items-center gap-1 text-xs font-bold text-[#071C46] dark:text-[#FB9CBE] hover:text-[#F5297F] cursor-pointer"
+                            >
+                              <Star className="w-3.5 h-3.5 text-[#F5297F]" />
+                              <span>Rate & Review</span>
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => setTrackingOrder(o)}
@@ -728,209 +832,104 @@ export const CustomerShell: React.FC = () => {
           </section>
         )}
 
-        {/* Offers Tab */}
+        {/* Offers, Membership & Student Perks Tab */}
         {tab === 'offers' && (
-          <section className="space-y-4">
+          <section className="space-y-6">
             <h1 className="text-2xl font-extrabold text-[#071C46] dark:text-white">
-              Active Promo Offers
+              GOODFOOD+, Student Perks & Promos
             </h1>
-            <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
-              {promos
-                .filter((p) => isPromoValid(p))
-                .map((p) => (
-                  <div
-                    key={p.id}
-                    className="p-5 rounded-3xl bg-white dark:bg-[#1C1C24] border border-[#FABFD7]/80 dark:border-[#2D2D3A] flex flex-col justify-between gap-4"
-                  >
-                    <div>
-                      <div className="inline-flex items-center gap-1.5 text-xs font-bold text-[#F5297F]">
-                        <Flame className="w-4 h-4" />
-                        <span>{p.pct > 0 ? `${p.pct}% Discount` : 'Free Delivery'}</span>
-                      </div>
-                      <h3 className="text-xl font-extrabold font-mono text-[#071C46] dark:text-white mt-1">
-                        {p.code}
-                      </h3>
-                      <p className="text-xs text-[#5D6581] dark:text-[#A1A1AA] mt-1">
-                        Valid until {p.end} across all participating kitchens.
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setPromoPrefill(p.code);
-                        showToast(`Code ${p.code} pre-filled for checkout!`);
-                        setTab('menu');
-                      }}
-                      className="w-full py-2.5 rounded-full bg-[#F5297F] text-white text-xs font-bold cursor-pointer"
-                    >
-                      Use Code & Browse Menu
-                    </button>
-                  </div>
-                ))}
-            </div>
-          </section>
-        )}
 
-        {/* Support Tab */}
-        {tab === 'support' && (
-          <section className="grid md:grid-cols-2 gap-6">
-            <div className="p-5 rounded-3xl bg-white dark:bg-[#1C1C24] border border-[#FABFD7]/80 dark:border-[#2D2D3A] space-y-3">
-              <h2 className="text-lg font-extrabold text-[#071C46] dark:text-white">
-                Open a Support Ticket
-              </h2>
-              <input
-                type="text"
-                value={ticketSub}
-                onChange={(e) => setTicketSub(e.target.value)}
-                placeholder="Subject (e.g. Gate code or missing sauce)"
-                className="w-full px-4 py-2.5 rounded-2xl border border-[#FABFD7] dark:border-[#2D2D3A] bg-white dark:bg-[#121216] text-sm"
-              />
-              <textarea
-                rows={4}
-                value={ticketMsg}
-                onChange={(e) => setTicketMsg(e.target.value)}
-                placeholder="Describe how we can help..."
-                className="w-full px-4 py-2.5 rounded-2xl border border-[#FABFD7] dark:border-[#2D2D3A] bg-white dark:bg-[#121216] text-sm"
-              />
-              <button
-                type="button"
-                onClick={() => {
-                  if (!ticketSub.trim() || !ticketMsg.trim()) return;
-                  createTicket(ticketSub, ticketMsg);
-                  setTicketSub('');
-                  setTicketMsg('');
-                }}
-                className="px-5 py-2.5 rounded-full bg-[#F5297F] text-white text-xs font-bold cursor-pointer"
-              >
-                Send Ticket
-              </button>
-            </div>
+            <MembershipAndStudentPanel />
 
             <div className="space-y-3">
               <h2 className="text-lg font-extrabold text-[#071C46] dark:text-white">
-                Your Support History
+                Active Promo Codes
               </h2>
-              {myTickets.map((t) => (
-                <div
-                  key={t.id}
-                  className="p-4 rounded-2xl bg-white dark:bg-[#1C1C24] border border-[#FABFD7]/70 dark:border-[#2D2D3A] space-y-2"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-sm font-bold text-[#071C46] dark:text-white">
-                      #{t.id} {t.subject}
-                    </span>
-                    <span className="text-xs font-bold text-[#F5297F]">{t.status}</span>
-                  </div>
-                  <p className="text-xs text-[#5D6581] dark:text-[#A1A1AA]">{t.message}</p>
-                  {t.replies.map((r) => (
+              <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                {promos
+                  .filter((p) => isPromoValid(p))
+                  .map((p) => (
                     <div
-                      key={r.id}
-                      className="p-2.5 rounded-xl bg-[#FAE3EB]/50 dark:bg-[#262632] text-xs"
+                      key={p.id}
+                      className="p-5 rounded-3xl bg-white dark:bg-[#1C1C24] border border-[#FABFD7]/80 dark:border-[#2D2D3A] flex flex-col justify-between gap-4"
                     >
-                      <span className="font-bold">{r.author}:</span> {r.body}
+                      <div>
+                        <div className="inline-flex items-center gap-1.5 text-xs font-bold text-[#F5297F]">
+                          <Flame className="w-4 h-4" />
+                          <span>{p.pct > 0 ? `${p.pct}% Discount` : 'Free Delivery'}</span>
+                        </div>
+                        <h3 className="text-xl font-extrabold font-mono text-[#071C46] dark:text-white mt-1">
+                          {p.code}
+                        </h3>
+                        <p className="text-xs text-[#5D6581] dark:text-[#A1A1AA] mt-1">
+                          Valid until {p.end} across all participating kitchens.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPromoPrefill(p.code);
+                          showToast(`Code ${p.code} pre-filled for checkout!`);
+                          setTab('menu');
+                        }}
+                        className="w-full py-2.5 rounded-full bg-[#F5297F] text-white text-xs font-bold cursor-pointer"
+                      >
+                        Use Code & Browse Menu
+                      </button>
                     </div>
                   ))}
-                </div>
-              ))}
+              </div>
             </div>
           </section>
         )}
 
-        {/* Profile Tab */}
+        {/* AI Support, Tickets & Constructive Feedback Tab */}
+        {tab === 'support' && <CustomerSupportAndFeedbackView />}
+
+        {/* Customizable Account Profile Tab */}
         {tab === 'profile' && me && (
-          <section className="grid md:grid-cols-3 gap-6">
-            <div className="md:col-span-2 p-6 rounded-3xl bg-white dark:bg-[#1C1C24] border border-[#FABFD7]/80 dark:border-[#2D2D3A] space-y-5">
-              <div className="flex items-center gap-4">
-                <div className="w-16 h-16 rounded-full bg-[#FAE3EB] dark:bg-[#262632] flex items-center justify-center text-3xl border-2 border-[#F5297F]">
-                  {me.emoji}
+          <AccountProfileView
+            rightSidebar={
+              <div className="p-5 rounded-3xl bg-white dark:bg-[#1C1C24] border border-[#FABFD7]/80 dark:border-[#2D2D3A] space-y-3">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-sm font-extrabold text-[#071C46] dark:text-white">
+                    Favourite Dishes ({myFavs.length})
+                  </h3>
+                  <span className="text-xs font-mono text-[#5D6581] dark:text-[#A1A1AA]">
+                    {myOrders.length} orders
+                  </span>
                 </div>
-                <div className="flex-1 min-w-0">
-                  <h2 className="text-xl font-extrabold text-[#071C46] dark:text-white truncate">
-                    {me.name}
-                  </h2>
-                  <p className="text-xs text-[#5D6581] dark:text-[#A1A1AA] font-mono">
-                    @{me.username} · {myOrders.length} orders · {myFavs.length} favourites
+                {myFavs.length === 0 ? (
+                  <p className="text-xs text-[#5D6581] dark:text-[#A1A1AA]">
+                    Tap the heart on any dish to save it here.
                   </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={logout}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full border border-[#FABFD7] dark:border-[#2D2D3A] text-xs font-bold hover:border-[#F5297F] cursor-pointer"
-                >
-                  <LogOut className="w-3.5 h-3.5" />
-                  <span>Log out</span>
-                </button>
+                ) : (
+                  <div className="grid grid-cols-2 gap-2">
+                    {myFavs.map((fid) => {
+                      const dish = menu.find((m) => m.id === fid);
+                      if (!dish) return null;
+                      return (
+                        <button
+                          key={fid}
+                          type="button"
+                          onClick={() => openDishModal(dish)}
+                          className="rounded-2xl overflow-hidden border border-[#FABFD7]/60 dark:border-[#2D2D3A] text-left cursor-pointer"
+                        >
+                          <img
+                            src={dish.imageUrl}
+                            alt={dish.name}
+                            referrerPolicy="no-referrer"
+                            className="w-full h-20 object-cover"
+                          />
+                          <div className="p-1.5 text-[11px] font-bold truncate">{dish.name}</div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
-
-              <div className="space-y-3">
-                <div>
-                  <label className="block text-xs font-bold text-[#5D6581] dark:text-[#A1A1AA] mb-1">
-                    Food Bio
-                  </label>
-                  <input
-                    type="text"
-                    value={bioDraft}
-                    onChange={(e) => setBioDraft(e.target.value)}
-                    className="w-full px-4 py-2 rounded-2xl border border-[#FABFD7] dark:border-[#2D2D3A] bg-white dark:bg-[#121216] text-sm"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-bold text-[#5D6581] dark:text-[#A1A1AA] mb-1">
-                    Default Delivery Address
-                  </label>
-                  <input
-                    type="text"
-                    value={addrDraft}
-                    onChange={(e) => setAddrDraft(e.target.value)}
-                    className="w-full px-4 py-2 rounded-2xl border border-[#FABFD7] dark:border-[#2D2D3A] bg-white dark:bg-[#121216] text-sm"
-                  />
-                </div>
-                <button
-                  type="button"
-                  onClick={() =>
-                    updateProfile(me.id, { bio: bioDraft.trim(), address: addrDraft.trim() })
-                  }
-                  className="px-5 py-2.5 rounded-full bg-[#F5297F] text-white text-xs font-bold cursor-pointer"
-                >
-                  Save Profile
-                </button>
-              </div>
-            </div>
-
-            <div className="p-5 rounded-3xl bg-white dark:bg-[#1C1C24] border border-[#FABFD7]/80 dark:border-[#2D2D3A] space-y-3">
-              <h3 className="text-sm font-extrabold text-[#071C46] dark:text-white">
-                Favourite Dishes
-              </h3>
-              {myFavs.length === 0 ? (
-                <p className="text-xs text-[#5D6581] dark:text-[#A1A1AA]">
-                  Tap the heart on any dish to save it here.
-                </p>
-              ) : (
-                <div className="grid grid-cols-2 gap-2">
-                  {myFavs.map((fid) => {
-                    const dish = menu.find((m) => m.id === fid);
-                    if (!dish) return null;
-                    return (
-                      <button
-                        key={fid}
-                        type="button"
-                        onClick={() => openDishModal(dish)}
-                        className="rounded-2xl overflow-hidden border border-[#FABFD7]/60 dark:border-[#2D2D3A] text-left cursor-pointer"
-                      >
-                        <img
-                          src={dish.imageUrl}
-                          alt={dish.name}
-                          referrerPolicy="no-referrer"
-                          className="w-full h-20 object-cover"
-                        />
-                        <div className="p-1.5 text-[11px] font-bold truncate">{dish.name}</div>
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          </section>
+            }
+          />
         )}
       </main>
 
@@ -941,128 +940,251 @@ export const CustomerShell: React.FC = () => {
         onSelect={(id) => setTab(id as CustomerTab)}
       />
 
-      {/* Meal Details Modal */}
-      {selectedDish && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label={selectedDish.name}
-          className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4"
-        >
-          <div className="w-full max-w-lg rounded-[28px] bg-white dark:bg-[#1C1C24] border border-[#FABFD7] dark:border-[#2D2D3A] overflow-hidden shadow-2xl">
-            <div className="relative h-56">
-              <img
-                src={selectedDish.imageUrl}
-                alt={selectedDish.name}
-                referrerPolicy="no-referrer"
-                className="w-full h-full object-cover"
-              />
-              <button
-                type="button"
-                onClick={() => setSelectedDish(null)}
-                aria-label="Close dish details"
-                className="absolute top-3 right-3 w-9 h-9 rounded-full bg-white/90 dark:bg-[#1C1C24]/90 flex items-center justify-center cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <div className="p-5 space-y-4">
-              <div className="flex items-start justify-between gap-3">
-                <div>
-                  <h2 className="text-xl font-extrabold text-[#071C46] dark:text-white">
-                    {selectedDish.name}
-                  </h2>
-                  <div className="flex items-center gap-2 text-xs text-[#5D6581] dark:text-[#A1A1AA] mt-0.5">
-                    <span className="inline-flex items-center gap-1">
-                      <Star className="w-3.5 h-3.5 text-[#F5297F] fill-[#F5297F]" /> 4.9
-                    </span>
-                    <span>·</span>
-                    <span>{selectedDish.calories} cal</span>
-                    <span>·</span>
-                    <span>{selectedDish.prepTime}</span>
+      {/* Meal Details & Dish Reviews Modal */}
+      {selectedDish && (() => {
+        const dishStats = computeFeedbackStats(feedback, selectedDish.id);
+        const dishReviews = feedback.filter((f) => f.dishId === selectedDish.id);
+        const dishRest = restaurants.find((r) => r.id === selectedDish.restId);
+
+        return (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={selectedDish.name}
+            className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4"
+          >
+            <div className="w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-[28px] bg-white dark:bg-[#1C1C24] border border-[#FABFD7] dark:border-[#2D2D3A] shadow-2xl">
+              <div className="relative h-52">
+                <img
+                  src={selectedDish.imageUrl}
+                  alt={selectedDish.name}
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full object-cover"
+                />
+                <span
+                  className={`absolute top-3 left-3 px-3 py-1 rounded-full text-xs font-extrabold shadow ${DIETARY_TAG_CLASS[selectedDish.dietary]}`}
+                >
+                  {selectedDish.dietary}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setSelectedDish(null)}
+                  aria-label="Close dish details"
+                  className="absolute top-3 right-3 w-9 h-9 rounded-full bg-white/90 dark:bg-[#1C1C24]/90 flex items-center justify-center cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="p-5 space-y-4">
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <h2 className="text-xl font-extrabold text-[#071C46] dark:text-white">
+                      {selectedDish.name}
+                    </h2>
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-[#5D6581] dark:text-[#A1A1AA] mt-0.5">
+                      <span className="inline-flex items-center gap-1 font-bold text-[#071C46] dark:text-white">
+                        <Star className="w-3.5 h-3.5 text-[#F5297F] fill-[#F5297F]" />
+                        {dishStats.count > 0 ? `${dishStats.average.toFixed(1)} (${dishStats.count})` : 'New'}
+                      </span>
+                      <span>·</span>
+                      <span>{dishRest?.name ?? 'GOODFOOD Kitchen'}</span>
+                      <span>·</span>
+                      <span>{selectedDish.calories} cal</span>
+                      <span>·</span>
+                      <span>{selectedDish.prepTime}</span>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setDishQty((q) => Math.max(1, q - 1))}
+                      aria-label="Decrease quantity"
+                      className="w-8 h-8 rounded-full border border-[#FABFD7] dark:border-[#2D2D3A] flex items-center justify-center cursor-pointer"
+                    >
+                      <Minus className="w-3.5 h-3.5" />
+                    </button>
+                    <span className="w-6 text-center font-bold tabular-nums">{dishQty}</span>
+                    <button
+                      type="button"
+                      onClick={() => setDishQty((q) => q + 1)}
+                      aria-label="Increase quantity"
+                      className="w-8 h-8 rounded-full border border-[#FABFD7] dark:border-[#2D2D3A] flex items-center justify-center cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                    </button>
                   </div>
                 </div>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setDishQty((q) => Math.max(1, q - 1))}
-                    aria-label="Decrease quantity"
-                    className="w-8 h-8 rounded-full border border-[#FABFD7] dark:border-[#2D2D3A] flex items-center justify-center cursor-pointer"
+
+                <p className="text-sm text-[#5D6581] dark:text-[#A1A1AA]">
+                  {selectedDish.description}
+                </p>
+
+                {selectedDish.addons.length > 0 && (
+                  <div className="space-y-2">
+                    <div className="text-xs font-extrabold uppercase tracking-wider text-[#5D6581] dark:text-[#A1A1AA]">
+                      Additional Options
+                    </div>
+                    <div className="space-y-1.5">
+                      {selectedDish.addons.map((a) => {
+                        const checked = dishAddons.includes(a.id);
+                        return (
+                          <label
+                            key={a.id}
+                            className="flex items-center justify-between p-2.5 rounded-xl border border-[#FABFD7]/50 dark:border-[#2D2D3A] text-sm cursor-pointer"
+                          >
+                            <span className="flex items-center gap-2">
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={() =>
+                                  setDishAddons((prev) =>
+                                    checked ? prev.filter((x) => x !== a.id) : [...prev, a.id],
+                                  )
+                                }
+                                className="accent-[#F5297F]"
+                              />
+                              <span>{a.name}</span>
+                            </span>
+                            <span className="font-mono text-xs font-bold text-[#F5297F]">
+                              {a.price > 0 ? `+${rm(a.price)}` : 'Free'}
+                            </span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                <button
+                  type="button"
+                  disabled={!selectedDish.available}
+                  onClick={handleAddFromModal}
+                  className="w-full py-3 rounded-full bg-[#F5297F] text-white font-bold text-sm cursor-pointer disabled:opacity-45"
+                >
+                  Add to Cart ·{' '}
+                  {rm(
+                    (selectedDish.price +
+                      dishAddons.reduce(
+                        (s, id) => s + (selectedDish.addons.find((a) => a.id === id)?.price ?? 0),
+                        0,
+                      )) *
+                      dishQty,
+                  )}
+                </button>
+
+                {/* Food Review System Section */}
+                <div className="pt-4 border-t border-[#FABFD7]/50 dark:border-[#2D2D3A] space-y-3">
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-sm font-extrabold text-[#071C46] dark:text-white">
+                      Dish Reviews ({dishReviews.length})
+                    </h3>
+                    {dishStats.count > 0 && (
+                      <span className="text-xs font-bold text-[#F5297F]">
+                        Avg {dishStats.average.toFixed(1)} / 5
+                      </span>
+                    )}
+                  </div>
+
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      if (!dishReviewComment.trim()) return;
+                      submitFeedback({
+                        rating: dishRating,
+                        category: dishReviewCategory,
+                        comment: dishReviewComment,
+                        dishId: selectedDish.id,
+                        restId: selectedDish.restId,
+                        target: 'Restaurant',
+                      });
+                      setDishReviewComment('');
+                    }}
+                    className="p-3.5 rounded-2xl bg-[#FAE3EB]/45 dark:bg-[#262632] space-y-2.5"
                   >
-                    <Minus className="w-3.5 h-3.5" />
-                  </button>
-                  <span className="w-6 text-center font-bold tabular-nums">{dishQty}</span>
-                  <button
-                    type="button"
-                    onClick={() => setDishQty((q) => q + 1)}
-                    aria-label="Increase quantity"
-                    className="w-8 h-8 rounded-full border border-[#FABFD7] dark:border-[#2D2D3A] flex items-center justify-center cursor-pointer"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                  </button>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-1">
+                        {[1, 2, 3, 4, 5].map((n) => (
+                          <button
+                            key={n}
+                            type="button"
+                            onClick={() => setDishRating(n)}
+                            aria-label={`Rate dish ${n} stars`}
+                            className="p-0.5 cursor-pointer"
+                          >
+                            <Star
+                              className={`w-4 h-4 ${
+                                n <= dishRating
+                                  ? 'text-[#F5297F] fill-[#F5297F]'
+                                  : 'text-[#FABFD7] dark:text-[#4A4A5A]'
+                              }`}
+                            />
+                          </button>
+                        ))}
+                      </div>
+                      <select
+                        aria-label="Review category"
+                        value={dishReviewCategory}
+                        onChange={(e) => setDishReviewCategory(e.target.value as FeedbackCategory)}
+                        className="px-2.5 py-1 rounded-full border border-[#FABFD7] dark:border-[#3A3A48] bg-white dark:bg-[#121216] text-[11px] font-bold"
+                      >
+                        {FEEDBACK_CATEGORIES.map((c) => (
+                          <option key={c} value={c}>
+                            {c}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        value={dishReviewComment}
+                        onChange={(e) => setDishReviewComment(e.target.value)}
+                        placeholder="Write a dish review or constructive note..."
+                        aria-label="Dish review comment"
+                        className="flex-1 px-3.5 py-2 rounded-full border border-[#FABFD7] dark:border-[#3A3A48] bg-white dark:bg-[#121216] text-xs"
+                      />
+                      <button
+                        type="submit"
+                        className="px-4 py-2 rounded-full bg-[#071C46] dark:bg-[#F5297F] text-white text-xs font-bold cursor-pointer"
+                      >
+                        Post Review
+                      </button>
+                    </div>
+                  </form>
+
+                  {dishReviews.length === 0 ? (
+                    <p className="text-xs text-[#5D6581] dark:text-[#A1A1AA]">
+                      No reviews yet — be the first to review {selectedDish.name}.
+                    </p>
+                  ) : (
+                    <div className="space-y-2">
+                      {dishReviews.map((rev) => (
+                        <div
+                          key={rev.id}
+                          className="p-3 rounded-2xl border border-[#FABFD7]/50 dark:border-[#2D2D3A] text-xs space-y-1"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-bold text-[#071C46] dark:text-white">
+                              {rev.userEmoji || '😋'} {rev.userName} · {rev.category}
+                            </span>
+                            <span className="font-bold text-[#F5297F]">{'★'.repeat(rev.rating)}</span>
+                          </div>
+                          <p className="text-[#5D6581] dark:text-[#CBD5E1]">{rev.comment}</p>
+                          {rev.restaurantReply && (
+                            <div className="p-2 rounded-xl bg-emerald-500/10 text-emerald-800 dark:text-emerald-300">
+                              <span className="font-bold">Kitchen Reply:</span> {rev.restaurantReply}
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               </div>
-
-              <p className="text-sm text-[#5D6581] dark:text-[#A1A1AA]">
-                {selectedDish.description}
-              </p>
-
-              {selectedDish.addons.length > 0 && (
-                <div className="space-y-2">
-                  <div className="text-xs font-extrabold uppercase tracking-wider text-[#5D6581] dark:text-[#A1A1AA]">
-                    Additional Options
-                  </div>
-                  <div className="space-y-1.5">
-                    {selectedDish.addons.map((a) => {
-                      const checked = dishAddons.includes(a.id);
-                      return (
-                        <label
-                          key={a.id}
-                          className="flex items-center justify-between p-2.5 rounded-xl border border-[#FABFD7]/50 dark:border-[#2D2D3A] text-sm cursor-pointer"
-                        >
-                          <span className="flex items-center gap-2">
-                            <input
-                              type="checkbox"
-                              checked={checked}
-                              onChange={() =>
-                                setDishAddons((prev) =>
-                                  checked ? prev.filter((x) => x !== a.id) : [...prev, a.id],
-                                )
-                              }
-                              className="accent-[#F5297F]"
-                            />
-                            <span>{a.name}</span>
-                          </span>
-                          <span className="font-mono text-xs font-bold text-[#F5297F]">
-                            {a.price > 0 ? `+${rm(a.price)}` : 'Free'}
-                          </span>
-                        </label>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-
-              <button
-                type="button"
-                disabled={!selectedDish.available}
-                onClick={handleAddFromModal}
-                className="w-full py-3 rounded-full bg-[#F5297F] text-white font-bold text-sm cursor-pointer disabled:opacity-45"
-              >
-                Add to Cart ·{' '}
-                {rm(
-                  (selectedDish.price +
-                    dishAddons.reduce(
-                      (s, id) => s + (selectedDish.addons.find((a) => a.id === id)?.price ?? 0),
-                      0,
-                    )) *
-                    dishQty,
-                )}
-              </button>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* Filter Modal */}
       {showFilters && (
@@ -1120,6 +1242,28 @@ export const CustomerShell: React.FC = () => {
                 className="accent-[#F5297F] w-4 h-4"
               />
             </label>
+
+            <div>
+              <div className="text-xs font-bold text-[#5D6581] dark:text-[#A1A1AA] mb-1.5">
+                Dietary Classification
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {(['All', ...DIETARY_LABELS] as const).map((d) => (
+                  <button
+                    key={d}
+                    type="button"
+                    onClick={() => setDietaryFilter(d)}
+                    className={`px-3 py-1.5 rounded-full text-xs font-bold cursor-pointer ${
+                      dietaryFilter === d
+                        ? 'bg-[#071C46] text-white dark:bg-[#F5297F]'
+                        : 'bg-[#FAE3EB] dark:bg-[#262632]'
+                    }`}
+                  >
+                    {d === 'All' ? 'All Dietary' : d}
+                  </button>
+                ))}
+              </div>
+            </div>
 
             <div>
               <div className="text-xs font-bold text-[#5D6581] dark:text-[#A1A1AA] mb-1.5">
@@ -1244,6 +1388,108 @@ export const CustomerShell: React.FC = () => {
           onClose={() => setProofDelivery(null)}
         />
       )}
+
+      {/* Order Rating & Constructive Criticism Modal */}
+      {reviewOrder && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Review Order #${reviewOrder.id}`}
+          className="fixed inset-0 z-50 bg-black/55 flex items-center justify-center p-4"
+        >
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!orderReviewComment.trim()) return;
+              submitFeedback({
+                rating: orderRating,
+                category: orderReviewCat,
+                comment: orderReviewComment,
+                orderId: reviewOrder.id,
+                dishId: reviewOrder.lines[0]?.itemId,
+                restId: reviewOrder.restId,
+                target: orderReviewTarget,
+              });
+              setReviewOrder(null);
+            }}
+            className="w-full max-w-md rounded-3xl bg-white dark:bg-[#1C1C24] border border-[#FABFD7] dark:border-[#2D2D3A] p-6 space-y-4"
+          >
+            <div className="flex items-center justify-between">
+              <h2 className="text-lg font-extrabold">Rate Order #{reviewOrder.id}</h2>
+              <button
+                type="button"
+                onClick={() => setReviewOrder(null)}
+                className="text-xs font-bold text-[#F5297F] cursor-pointer"
+              >
+                Close
+              </button>
+            </div>
+            <div className="flex items-center gap-1.5">
+              {[1, 2, 3, 4, 5].map((n) => (
+                <button
+                  key={n}
+                  type="button"
+                  onClick={() => setOrderRating(n)}
+                  aria-label={`Rate order ${n} stars`}
+                  className="p-1 cursor-pointer"
+                >
+                  <Star
+                    className={`w-5 h-5 ${
+                      n <= orderRating
+                        ? 'text-[#F5297F] fill-[#F5297F]'
+                        : 'text-[#FABFD7] dark:text-[#3A3A48]'
+                    }`}
+                  />
+                </button>
+              ))}
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <select
+                aria-label="Order feedback category"
+                value={orderReviewCat}
+                onChange={(e) => setOrderReviewCat(e.target.value as FeedbackCategory)}
+                className="px-3 py-2 rounded-2xl border border-[#FABFD7] dark:border-[#2D2D3A] bg-white dark:bg-[#121216] text-xs font-bold"
+              >
+                {FEEDBACK_CATEGORIES.map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </select>
+              <select
+                aria-label="Send order review to"
+                value={orderReviewTarget}
+                onChange={(e) => setOrderReviewTarget(e.target.value as FeedbackTarget)}
+                className="px-3 py-2 rounded-2xl border border-[#FABFD7] dark:border-[#2D2D3A] bg-white dark:bg-[#121216] text-xs font-bold"
+              >
+                <option value="Restaurant">To Restaurant</option>
+                <option value="Support Team">To Support Team</option>
+                <option value="Both">To Both Teams</option>
+              </select>
+            </div>
+            <textarea
+              rows={3}
+              value={orderReviewComment}
+              onChange={(e) => setOrderReviewComment(e.target.value)}
+              placeholder="Share food quality notes or constructive suggestions..."
+              required
+              className="w-full px-4 py-2.5 rounded-2xl border border-[#FABFD7] dark:border-[#2D2D3A] bg-white dark:bg-[#121216] text-sm"
+            />
+            <button
+              type="submit"
+              className="w-full py-2.5 rounded-full bg-[#F5297F] text-white text-xs font-bold cursor-pointer"
+            >
+              Submit Order Review
+            </button>
+          </form>
+        </div>
+      )}
+
+      <FoodRecommenderBot
+        onSelectDish={openDishModal}
+        externalOpen={foodBotOpen}
+        onExternalOpenChange={setFoodBotOpen}
+      />
 
       <CheckoutModal
         open={checkoutOpen}

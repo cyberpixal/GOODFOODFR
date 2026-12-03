@@ -594,14 +594,28 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                 <span className="text-[#5D6581] dark:text-[#A1A1AA]">Subtotal</span>
                 <span className="font-mono font-semibold">{rm(quote.subtotal)}</span>
               </div>
-              {quote.discount > 0 && (
+              {quote.promoDiscount > 0 && (
                 <div className="flex justify-between text-emerald-600 dark:text-emerald-400">
                   <span>Promo ({promoObj?.code})</span>
-                  <span className="font-mono font-semibold">-{rm(quote.discount)}</span>
+                  <span className="font-mono font-semibold">-{rm(quote.promoDiscount)}</span>
+                </div>
+              )}
+              {quote.memberDiscount > 0 && (
+                <div className="flex justify-between text-[#F5297F]">
+                  <span>GOODFOOD+ Member (5%)</span>
+                  <span className="font-mono font-semibold">-{rm(quote.memberDiscount)}</span>
+                </div>
+              )}
+              {quote.studentDiscount > 0 && (
+                <div className="flex justify-between text-emerald-600 dark:text-emerald-400">
+                  <span>Verified Student (10%)</span>
+                  <span className="font-mono font-semibold">-{rm(quote.studentDiscount)}</span>
                 </div>
               )}
               <div className="flex justify-between">
-                <span className="text-[#5D6581] dark:text-[#A1A1AA]">Delivery Fee</span>
+                <span className="text-[#5D6581] dark:text-[#A1A1AA]">
+                  Delivery Fee{me?.membershipTier === 'GOODFOOD+' && orderMode === 'Delivery' ? ' (GOODFOOD+)' : ''}
+                </span>
                 <span className="font-mono font-semibold">
                   {quote.deliveryFee === 0 ? 'Free' : rm(quote.deliveryFee)}
                 </span>

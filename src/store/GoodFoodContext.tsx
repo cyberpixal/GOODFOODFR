@@ -1,22 +1,35 @@
 import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import {
   calculateQuote,
+  detectDatabaseAnomalies,
   hashPasswordDemo,
   isPromoValid,
   nextId,
   nowTimeLabel,
   todayIso,
   triageSupportEmail,
+  validateStudentVerificationInput,
 } from './logic';
 import { createSeedState } from './seed';
 import type {
   AppUser,
+  CashLogEntry,
+  CashLogType,
+  CommunityPost,
+  CommunityRecipe,
+  CommunityTopic,
+  CrashLogEntry,
+  CrashLogSeverity,
+  CrashLogStatus,
+  CustomerChatMessage,
   CustomerFeedback,
   Delivery,
   DeliveryHandoffType,
   DeliveryStatus,
   FeedbackCategory,
+  FeedbackTarget,
   InventoryItem,
+  MembershipPlan,
   MenuItem,
   Order,
   OrderMode,
@@ -28,6 +41,7 @@ import type {
   Restaurant,
   RoleId,
   SimulatedEmail,
+  StudentVerificationStatus,
   SystemConfig,
   Ticket,
   TicketStatus,
@@ -50,9 +64,13 @@ interface GoodFoodContextValue {
   promos: Promo[];
   orders: Order[];
   payments: Payment[];
+  cashLogs: CashLogEntry[];
+  crashLogs: CrashLogEntry[];
   deliveries: Delivery[];
   tickets: Ticket[];
   feedback: CustomerFeedback[];
+  communityPosts: CommunityPost[];
+  customerChatMessages: CustomerChatMessage[];
   inventory: InventoryItem[];
   recipes: Recipe[];
   inboxEmails: SimulatedEmail[];
@@ -68,7 +86,7 @@ interface GoodFoodContextValue {
   toast: string | null;
   showToast: (msg: string) => void;
 
-  // Auth
+  // Auth & Profile
   login: (username: string, password: string) => string | null;
   loginAsDemo: (username: string) => void;
   signUp: (params: {
@@ -78,9 +96,25 @@ interface GoodFoodContextValue {
     password: string;
     roleId: 1 | 3;
     email?: string;
+    accountType?: 'Standard' | 'Student';
+    university?: string;
+    studentEmail?: string;
+    studentId?: string;
   }) => string | null;
   logout: () => void;
   updateProfile: (userId: number, patch: Partial<AppUser>) => void;
+
+  // Membership & Student Verification
+  subscribeMembership: (plan: MembershipPlan) => void;
+  cancelMembership: () => void;
+  requestStudentVerification: (params: {
+    university: string;
+    studentEmail: string;
+    studentId: string;
+    cardProofName?: string;
+  }) => { ok: boolean; error: string; code?: string };
+  confirmStudentVerificationCode: (code: string) => { ok: boolean; error: string };
+  adminSetStudentStatus: (userId: number, status: StudentVerificationStatus) => void;
 
   // Cart & Orders
   addToCart: (itemId: number, qty?: number, addonIds?: string[]) => void;
@@ -92,6 +126,9 @@ interface GoodFoodContextValue {
   findPromo: (code: string) => Promo | null;
   quoteOrder: (promoCode: string) => {
     subtotal: number;
+    promoDiscount: number;
+    memberDiscount: number;
+    studentDiscount: number;
     discount: number;
     deliveryFee: number;
     total: number;
@@ -104,7 +141,7 @@ interface GoodFoodContextValue {
     last4?: string;
   }) => Order | null;
 
-  // Operations
+  // Operations & Cash Logs
   setOrderStatus: (orderId: number, status: OrderStatus) => void;
   setDeliveryStatus: (deliveryId: number, status: DeliveryStatus) => void;
   attachDeliveryPhoto: (
@@ -116,6 +153,13 @@ interface GoodFoodContextValue {
   assignRider: (orderId: number, riderUserId: number) => void;
   settlePayment: (paymentId: number) => void;
   refundPayment: (paymentId: number) => void;
+  addCashLog: (params: {
+    type: CashLogType;
+    amount: number;
+    note: string;
+    orderId?: number;
+    riderName?: string;
+  }) => void;
 
   // Menu, Recipes, Restaurants, Inventory
   addMenuItem: (item: Omit<MenuItem, 'id'>) => void;
@@ -153,8 +197,45 @@ interface GoodFoodContextValue {
     comment: string;
     orderId?: number;
     dishId?: number;
+    restId?: number;
+    target?: FeedbackTarget;
   }) => void;
-  replyFeedback: (feedbackId: number, reply: string) => void;
+  replyFeedback: (feedbackId: number, reply: string, markActioned?: boolean) => void;
+
+  // Community Space & Live Customer Chat
+  createCommunityPost: (params: {
+    topic: CommunityTopic;
+    locationArea: string;
+    dishId?: number;
+    title: string;
+    body: string;
+    recipe?: CommunityRecipe;
+  }) => void;
+  toggleLikePost: (postId: number) => void;
+  replyCommunityPost: (postId: number, body: string) => void;
+  sendCustomerChatMessage: (params: {
+    text: string;
+    recommendedDishId?: number;
+    recipeTitle?: string;
+    recipeNote?: string;
+  }) => void;
+
+  // Database Crash Logs (Administrator)
+  logDatabaseCrash: (params: {
+    code: string;
+    severity: CrashLogSeverity;
+    table: string;
+    operation: string;
+    message: string;
+    stackSummary?: string;
+  }) => void;
+  updateCrashLogStatus: (
+    crashId: number,
+    status: CrashLogStatus,
+    resolutionNote?: string,
+  ) => void;
+  clearResolvedCrashLogs: () => void;
+  runDatabaseDiagnostic: () => number;
 }
 
 const GoodFoodContext = createContext<GoodFoodContextValue | null>(null);
@@ -176,9 +257,15 @@ export function GoodFoodProvider({ children }: { children: React.ReactNode }) {
   const [promos, setPromos] = useState<Promo[]>(initialSeed.promos);
   const [orders, setOrders] = useState<Order[]>(initialSeed.orders);
   const [payments, setPayments] = useState<Payment[]>(initialSeed.payments);
+  const [cashLogs, setCashLogs] = useState<CashLogEntry[]>(initialSeed.cashLogs);
+  const [crashLogs, setCrashLogs] = useState<CrashLogEntry[]>(initialSeed.crashLogs);
   const [deliveries, setDeliveries] = useState<Delivery[]>(initialSeed.deliveries);
   const [tickets, setTickets] = useState<Ticket[]>(initialSeed.tickets);
   const [feedback, setFeedback] = useState<CustomerFeedback[]>(initialSeed.feedback);
+  const [communityPosts, setCommunityPosts] = useState<CommunityPost[]>(initialSeed.communityPosts);
+  const [customerChatMessages, setCustomerChatMessages] = useState<CustomerChatMessage[]>(
+    initialSeed.customerChatMessages,
+  );
   const [inventory, setInventory] = useState<InventoryItem[]>(initialSeed.inventory);
   const [recipes, setRecipes] = useState<Recipe[]>(initialSeed.recipes);
   const [inboxEmails, setInboxEmails] = useState<SimulatedEmail[]>(initialSeed.inboxEmails);
@@ -188,7 +275,7 @@ export function GoodFoodProvider({ children }: { children: React.ReactNode }) {
   const [orderMode, setOrderMode] = useState<OrderMode>('Delivery');
   const [promoPrefill, setPromoPrefill] = useState('');
   const [cart, setCart] = useState<Record<number, CartEntry>>({});
-  const [favourites, setFavourites] = useState<Record<number, number[]>>({ 6: [1, 3] });
+  const [favourites, setFavourites] = useState<Record<number, number[]>>({ 6: [1, 3], 7: [7, 15] });
   const [toast, setToast] = useState<string | null>(null);
 
   useEffect(() => {
@@ -214,6 +301,51 @@ export function GoodFoodProvider({ children }: { children: React.ReactNode }) {
     const t = setTimeout(() => setToast(null), 3200);
     return () => clearTimeout(t);
   }, [toast]);
+
+  useEffect(() => {
+    const onRuntimeError = (ev: ErrorEvent) => {
+      setCrashLogs((prev) => [
+        {
+          id: nextId(prev),
+          code: 'RUNTIME_DB_FAULT',
+          severity: 'Error',
+          table: 'ClientStore',
+          operation: 'WINDOW_ERROR',
+          message: ev.message || 'Unhandled client runtime fault.',
+          stackSummary: `${ev.filename || 'app'}:${ev.lineno || 0}:${ev.colno || 0}`,
+          date: todayIso(),
+          timestamp: nowTimeLabel(),
+          status: 'Open',
+        },
+        ...prev,
+      ]);
+    };
+    const onPromiseError = (ev: PromiseRejectionEvent) => {
+      const reason =
+        ev.reason instanceof Error ? ev.reason.message : String(ev.reason ?? 'Unhandled rejection');
+      setCrashLogs((prev) => [
+        {
+          id: nextId(prev),
+          code: 'ASYNC_TX_REJECTION',
+          severity: 'Warning',
+          table: 'AsyncSync',
+          operation: 'PROMISE_REJECTION',
+          message: reason.slice(0, 220),
+          stackSummary: ev.reason instanceof Error && ev.reason.stack ? ev.reason.stack.slice(0, 260) : reason,
+          date: todayIso(),
+          timestamp: nowTimeLabel(),
+          status: 'Open',
+        },
+        ...prev,
+      ]);
+    };
+    window.addEventListener('error', onRuntimeError);
+    window.addEventListener('unhandledrejection', onPromiseError);
+    return () => {
+      window.removeEventListener('error', onRuntimeError);
+      window.removeEventListener('unhandledrejection', onPromiseError);
+    };
+  }, []);
 
   const setDarkMode = (val: boolean) => setDarkModeState(val);
   const toggleDarkMode = () => setDarkModeState((d) => !d);
@@ -257,6 +389,10 @@ export function GoodFoodProvider({ children }: { children: React.ReactNode }) {
     password: string;
     roleId: 1 | 3;
     email?: string;
+    accountType?: 'Standard' | 'Student';
+    university?: string;
+    studentEmail?: string;
+    studentId?: string;
   }): string | null => {
     const uname = params.username.trim();
     if (!params.name.trim() || !uname) return 'Please enter your full name and username.';
@@ -265,6 +401,29 @@ export function GoodFoodProvider({ children }: { children: React.ReactNode }) {
     if (users.some((u) => u.username.toLowerCase() === uname.toLowerCase())) {
       return 'That username is already taken.';
     }
+
+    let studentVerification: AppUser['studentVerification'] = {
+      status: 'Unverified',
+      university: '',
+      studentEmail: '',
+      studentId: '',
+    };
+    if (params.accountType === 'Student' && params.roleId === 1) {
+      const check = validateStudentVerificationInput({
+        university: params.university ?? '',
+        studentEmail: params.studentEmail ?? params.email ?? '',
+        studentId: params.studentId ?? '',
+      });
+      if (!check.ok) return check.error;
+      studentVerification = {
+        status: 'Pending',
+        university: (params.university ?? '').trim(),
+        studentEmail: (params.studentEmail ?? params.email ?? '').trim(),
+        studentId: (params.studentId ?? '').trim().toUpperCase(),
+        pendingCode: String(100000 + Math.floor(Math.random() * 900000)),
+      };
+    }
+
     const newUser: AppUser = {
       id: nextId(users),
       name: params.name.trim(),
@@ -272,20 +431,33 @@ export function GoodFoodProvider({ children }: { children: React.ReactNode }) {
       passwordHash: hashPasswordDemo(uname, params.password),
       roleId: params.roleId,
       phone: params.phone.trim(),
-      email: params.email?.trim() ?? '',
+      email: params.email?.trim() || params.studentEmail?.trim() || '',
       address: 'Kuala Lumpur',
       status: 'Active',
-      headline: params.roleId === 3 ? 'Delivery Rider' : '',
+      headline:
+        params.roleId === 3
+          ? 'Delivery Rider'
+          : params.accountType === 'Student'
+            ? `${params.university || 'Campus'} Student`
+            : '',
       about: '',
       skills: params.roleId === 3 ? 'City Routing, Express Delivery' : '',
-      work: params.roleId === 3 ? 'GOODFOOD Fleet' : '',
+      work: params.roleId === 3 ? 'GOODFOOD Fleet' : params.university ?? '',
       bio: params.roleId === 1 ? 'Exploring GOODFOOD favourites!' : '',
-      emoji: params.roleId === 3 ? '🛵' : '😋',
+      emoji: params.roleId === 3 ? '🛵' : params.accountType === 'Student' ? '🎓' : '😋',
       color: '#F5297F',
+      dietaryPref: 'All',
+      accountType: params.roleId === 1 ? params.accountType ?? 'Standard' : 'Standard',
+      membershipTier: 'None',
+      studentVerification,
     };
     setUsers((prev) => [...prev, newUser]);
     setMeId(newUser.id);
-    showToast(`Welcome to GOODFOOD, ${newUser.name}!`);
+    showToast(
+      studentVerification.status === 'Pending'
+        ? `Welcome ${newUser.name}! Verify your campus code in Profile/Offers to unlock 10% student savings.`
+        : `Welcome to GOODFOOD, ${newUser.name}!`,
+    );
     return null;
   };
 
@@ -296,7 +468,126 @@ export function GoodFoodProvider({ children }: { children: React.ReactNode }) {
 
   const updateProfile = (userId: number, patch: Partial<AppUser>) => {
     setUsers((prev) => prev.map((u) => (u.id === userId ? { ...u, ...patch } : u)));
-    showToast('Profile updated.');
+    showToast('Account settings updated.');
+  };
+
+  const subscribeMembership = (plan: MembershipPlan) => {
+    if (!me) return;
+    const expires = new Date(
+      Date.now() + (plan === 'Annual' ? 365 : 30) * 86400000,
+    )
+      .toISOString()
+      .slice(0, 10);
+    setUsers((prev) =>
+      prev.map((u) =>
+        u.id === me.id
+          ? {
+              ...u,
+              membershipTier: 'GOODFOOD+',
+              membershipPlan: plan,
+              membershipExpiresAt: expires,
+            }
+          : u,
+      ),
+    );
+    showToast(`GOODFOOD+ (${plan}) activated! Free delivery & 5% savings unlocked.`);
+  };
+
+  const cancelMembership = () => {
+    if (!me) return;
+    setUsers((prev) =>
+      prev.map((u) =>
+        u.id === me.id
+          ? { ...u, membershipTier: 'None', membershipPlan: undefined, membershipExpiresAt: undefined }
+          : u,
+      ),
+    );
+    showToast('GOODFOOD+ membership cancelled.');
+  };
+
+  const requestStudentVerification = (params: {
+    university: string;
+    studentEmail: string;
+    studentId: string;
+    cardProofName?: string;
+  }): { ok: boolean; error: string; code?: string } => {
+    if (!me) return { ok: false, error: 'Sign in first.' };
+    const check = validateStudentVerificationInput(params);
+    if (!check.ok) return { ok: false, error: check.error };
+    const code = String(100000 + Math.floor(Math.random() * 900000));
+    setUsers((prev) =>
+      prev.map((u) =>
+        u.id === me.id
+          ? {
+              ...u,
+              accountType: 'Student',
+              studentVerification: {
+                status: 'Pending',
+                university: params.university.trim(),
+                studentEmail: params.studentEmail.trim(),
+                studentId: params.studentId.trim().toUpperCase(),
+                pendingCode: code,
+                cardProofName: params.cardProofName?.trim() || u.studentVerification?.cardProofName,
+              },
+            }
+          : u,
+      ),
+    );
+    showToast(`Verification code dispatched to ${params.studentEmail.trim()}.`);
+    return { ok: true, error: '', code };
+  };
+
+  const confirmStudentVerificationCode = (code: string): { ok: boolean; error: string } => {
+    if (!me || !me.studentVerification) {
+      return { ok: false, error: 'Submit your university email and Student ID first.' };
+    }
+    const clean = code.trim();
+    const expected = me.studentVerification.pendingCode;
+    if (!expected || clean !== expected) {
+      return { ok: false, error: `Invalid verification code. Expected ${expected}.` };
+    }
+    setUsers((prev) =>
+      prev.map((u) =>
+        u.id === me.id && u.studentVerification
+          ? {
+              ...u,
+              accountType: 'Student',
+              studentVerification: {
+                ...u.studentVerification,
+                status: 'Verified',
+                pendingCode: undefined,
+                verifiedAt: todayIso(),
+              },
+            }
+          : u,
+      ),
+    );
+    showToast('Student status verified! 10% Student Discount is now active at checkout.');
+    return { ok: true, error: '' };
+  };
+
+  const adminSetStudentStatus = (userId: number, status: StudentVerificationStatus) => {
+    setUsers((prev) =>
+      prev.map((u) => {
+        if (u.id !== userId) return u;
+        const current = u.studentVerification ?? {
+          status: 'Unverified',
+          university: 'Campus Partner',
+          studentEmail: u.email,
+          studentId: `GF-${u.id}001`,
+        };
+        return {
+          ...u,
+          accountType: status === 'Verified' || status === 'Pending' ? 'Student' : 'Standard',
+          studentVerification: {
+            ...current,
+            status,
+            verifiedAt: status === 'Verified' ? todayIso() : current.verifiedAt,
+          },
+        };
+      }),
+    );
+    showToast(`Student verification status set to ${status}.`);
   };
 
   const addToCart = (itemId: number, qty = 1, addonIds: string[] = []) => {
@@ -378,6 +669,8 @@ export function GoodFoodProvider({ children }: { children: React.ReactNode }) {
       subtotal: cartSubtotal,
       mode: orderMode,
       promo: findPromo(promoCode),
+      isMember: me?.membershipTier === 'GOODFOOD+',
+      isVerifiedStudent: me?.studentVerification?.status === 'Verified',
     });
 
   const placeOrder = (params: {
@@ -456,7 +749,35 @@ export function GoodFoodProvider({ children }: { children: React.ReactNode }) {
     return newOrder;
   };
 
+  const appendCashLog = (entry: Omit<CashLogEntry, 'id' | 'date' | 'time'>) => {
+    setCashLogs((prev) => [
+      {
+        ...entry,
+        id: nextId(prev),
+        date: todayIso(),
+        time: nowTimeLabel(),
+      },
+      ...prev,
+    ]);
+  };
+
   const settleCashForOrder = (orderId: number) => {
+    const targetPay = payments.find(
+      (p) => p.orderId === orderId && p.method === 'Cash on delivery' && p.status === 'Pending',
+    );
+    if (targetPay) {
+      const delivery = deliveries.find((d) => d.orderId === orderId);
+      const rider = users.find((u) => u.id === delivery?.riderUserId);
+      appendCashLog({
+        type: 'COD Collection',
+        amount: targetPay.amount,
+        orderId,
+        deliveryId: delivery?.id,
+        riderName: rider?.name,
+        actorName: me?.name ?? rider?.name ?? 'Rider',
+        note: `COD cash collected upon delivery of Order #${orderId}.`,
+      });
+    }
     setPayments((prev) =>
       prev.map((p) =>
         p.orderId === orderId && p.method === 'Cash on delivery' && p.status === 'Pending'
@@ -561,15 +882,62 @@ export function GoodFoodProvider({ children }: { children: React.ReactNode }) {
   };
 
   const settlePayment = (paymentId: number) => {
+    const target = payments.find((p) => p.id === paymentId);
+    if (target && target.method === 'Cash on delivery' && target.status === 'Pending') {
+      const delivery = deliveries.find((d) => d.orderId === target.orderId);
+      const rider = users.find((u) => u.id === delivery?.riderUserId);
+      appendCashLog({
+        type: 'COD Collection',
+        amount: target.amount,
+        orderId: target.orderId,
+        deliveryId: delivery?.id,
+        riderName: rider?.name,
+        actorName: me?.name ?? 'Finance Admin',
+        note: `Manual COD settlement recorded for Payment #${paymentId}.`,
+      });
+    }
     setPayments((prev) => prev.map((p) => (p.id === paymentId ? { ...p, status: 'Paid' } : p)));
     showToast(`Payment #${paymentId} settled.`);
   };
 
   const refundPayment = (paymentId: number) => {
+    const target = payments.find((p) => p.id === paymentId);
+    if (target && target.method === 'Cash on delivery') {
+      appendCashLog({
+        type: 'Cash Refund',
+        amount: -Math.abs(target.amount),
+        orderId: target.orderId,
+        actorName: me?.name ?? 'Admin',
+        note: `Cash refund disbursed for Order #${target.orderId}.`,
+      });
+    }
     setPayments((prev) =>
       prev.map((p) => (p.id === paymentId ? { ...p, status: 'Refunded' } : p)),
     );
     showToast(`Payment #${paymentId} refunded.`);
+  };
+
+  const addCashLog = (params: {
+    type: CashLogType;
+    amount: number;
+    note: string;
+    orderId?: number;
+    riderName?: string;
+  }) => {
+    if (!params.note.trim() || !Number.isFinite(params.amount) || params.amount === 0) return;
+    const signedAmount =
+      params.type === 'Cash Refund' || params.type === 'Rider Settlement'
+        ? -Math.abs(params.amount)
+        : params.amount;
+    appendCashLog({
+      type: params.type,
+      amount: Number(signedAmount.toFixed(2)),
+      orderId: params.orderId,
+      riderName: params.riderName?.trim() || undefined,
+      actorName: me?.name ?? 'Administrator',
+      note: params.note.trim(),
+    });
+    showToast(`Cash log (${params.type}) recorded.`);
   };
 
   const addMenuItem = (item: Omit<MenuItem, 'id'>) => {
@@ -773,31 +1141,253 @@ export function GoodFoodProvider({ children }: { children: React.ReactNode }) {
     comment: string;
     orderId?: number;
     dishId?: number;
+    restId?: number;
+    target?: FeedbackTarget;
   }) => {
     if (!me || !params.comment.trim()) return;
+    const dish = params.dishId ? menu.find((m) => m.id === params.dishId) : undefined;
     const entry: CustomerFeedback = {
       id: nextId(feedback),
       userId: me.id,
       userName: me.name,
+      userEmoji: me.emoji,
       orderId: params.orderId,
       dishId: params.dishId,
+      restId: params.restId ?? dish?.restId,
+      target: params.target ?? (params.dishId ? 'Restaurant' : 'Both'),
       rating: Math.max(1, Math.min(5, Math.round(params.rating))),
       category: params.category,
       comment: params.comment.trim(),
       date: todayIso(),
     };
     setFeedback((prev) => [entry, ...prev]);
-    showToast('Thank you! Your feedback & rating have been published.');
+    showToast('Thank you! Your review & feedback has been shared.');
   };
 
-  const replyFeedback = (feedbackId: number, reply: string) => {
+  const replyFeedback = (feedbackId: number, reply: string, markActioned = false) => {
     if (!me || !reply.trim()) return;
+    const isRestaurant = me.roleId === 2;
     setFeedback((prev) =>
-      prev.map((f) =>
-        f.id === feedbackId ? { ...f, staffReply: `${me.name}: ${reply.trim()}` } : f,
+      prev.map((f) => {
+        if (f.id !== feedbackId) return f;
+        if (isRestaurant) {
+          return {
+            ...f,
+            restaurantReply: `${me.name}: ${reply.trim()}`,
+            restaurantActioned: markActioned || f.restaurantActioned,
+          };
+        }
+        return {
+          ...f,
+          staffReply: `${me.name}: ${reply.trim()}`,
+        };
+      }),
+    );
+    showToast(`Response posted to feedback #${feedbackId}.`);
+  };
+
+  const createCommunityPost = (params: {
+    topic: CommunityTopic;
+    locationArea: string;
+    dishId?: number;
+    title: string;
+    body: string;
+    recipe?: CommunityRecipe;
+  }) => {
+    if (!me || !params.title.trim() || !params.body.trim()) return;
+    const post: CommunityPost = {
+      id: nextId(communityPosts),
+      authorId: me.id,
+      authorName: me.name,
+      authorRole:
+        me.roleId === 1
+          ? 'Customer'
+          : me.roleId === 2
+            ? 'Restaurant'
+            : me.roleId === 3
+              ? 'Delivery Rider'
+              : me.roleId === 6
+                ? 'Support Staff'
+                : 'GOODFOOD Team',
+      authorEmoji: me.emoji,
+      authorMember: me.membershipTier === 'GOODFOOD+',
+      authorVerifiedStudent: me.studentVerification?.status === 'Verified',
+      topic: params.topic,
+      locationArea: params.locationArea,
+      dishId: params.dishId,
+      title: params.title.trim(),
+      body: params.body.trim(),
+      recipe: params.recipe,
+      likedByUserIds: [],
+      createdAt: 'Just now',
+      replies: [],
+    };
+    setCommunityPosts((prev) => [post, ...prev]);
+    showToast(
+      params.recipe
+        ? 'Recipe shared to Food Community!'
+        : 'Posted to Food & Location Community!',
+    );
+  };
+
+  const toggleLikePost = (postId: number) => {
+    if (!me) return;
+    setCommunityPosts((prev) =>
+      prev.map((p) => {
+        if (p.id !== postId) return p;
+        const has = p.likedByUserIds.includes(me.id);
+        return {
+          ...p,
+          likedByUserIds: has
+            ? p.likedByUserIds.filter((id) => id !== me.id)
+            : [...p.likedByUserIds, me.id],
+        };
+      }),
+    );
+  };
+
+  const replyCommunityPost = (postId: number, body: string) => {
+    if (!me || !body.trim()) return;
+    setCommunityPosts((prev) =>
+      prev.map((p) =>
+        p.id === postId
+          ? {
+              ...p,
+              replies: [
+                ...p.replies,
+                {
+                  id: `cr-${Date.now()}`,
+                  authorId: me.id,
+                  authorName: me.name,
+                  authorRole: me.roleId === 1 ? 'Customer' : 'GOODFOOD Team',
+                  authorEmoji: me.emoji,
+                  body: body.trim(),
+                  createdAt: 'Just now',
+                },
+              ],
+            }
+          : p,
       ),
     );
-    showToast(`Replied to customer review #${feedbackId}.`);
+    showToast('Reply added to discussion.');
+  };
+
+  const sendCustomerChatMessage = (params: {
+    text: string;
+    recommendedDishId?: number;
+    recipeTitle?: string;
+    recipeNote?: string;
+  }) => {
+    if (!me || !params.text.trim()) return;
+    const msg: CustomerChatMessage = {
+      id: nextId(customerChatMessages),
+      authorId: me.id,
+      authorName: me.name,
+      authorRole: me.roleId === 1 ? 'Customer' : 'GOODFOOD Team',
+      authorEmoji: me.emoji,
+      authorMember: me.membershipTier === 'GOODFOOD+',
+      authorVerifiedStudent: me.studentVerification?.status === 'Verified',
+      text: params.text.trim(),
+      recommendedDishId: params.recommendedDishId,
+      recipeTitle: params.recipeTitle?.trim() || undefined,
+      recipeNote: params.recipeNote?.trim() || undefined,
+      createdAt: nowTimeLabel(),
+    };
+    setCustomerChatMessages((prev) => [...prev, msg]);
+    showToast('Message sent to Customer Lounge!');
+  };
+
+  const logDatabaseCrash = (params: {
+    code: string;
+    severity: CrashLogSeverity;
+    table: string;
+    operation: string;
+    message: string;
+    stackSummary?: string;
+  }) => {
+    setCrashLogs((prev) => [
+      {
+        id: nextId(prev),
+        code: params.code.trim().toUpperCase(),
+        severity: params.severity,
+        table: params.table,
+        operation: params.operation,
+        message: params.message.trim(),
+        stackSummary:
+          params.stackSummary?.trim() ||
+          `at AdminConsole.captureTrace (db/monitor.ts:44)\nat Table(${params.table}).${params.operation}`,
+        date: todayIso(),
+        timestamp: nowTimeLabel(),
+        status: 'Open',
+      },
+      ...prev,
+    ]);
+    showToast(`Database crash trace ${params.code.toUpperCase()} logged.`);
+  };
+
+  const updateCrashLogStatus = (
+    crashId: number,
+    status: CrashLogStatus,
+    resolutionNote?: string,
+  ) => {
+    setCrashLogs((prev) =>
+      prev.map((c) =>
+        c.id === crashId
+          ? {
+              ...c,
+              status,
+              resolvedBy: status === 'Resolved' ? me?.name ?? 'Administrator' : c.resolvedBy,
+              resolutionNote:
+                resolutionNote !== undefined && resolutionNote.trim()
+                  ? resolutionNote.trim()
+                  : c.resolutionNote,
+            }
+          : c,
+      ),
+    );
+    showToast(`Crash incident #${crashId} marked ${status}.`);
+  };
+
+  const clearResolvedCrashLogs = () => {
+    setCrashLogs((prev) => prev.filter((c) => c.status !== 'Resolved'));
+    showToast('Cleared resolved database crash logs.');
+  };
+
+  const runDatabaseDiagnostic = (): number => {
+    const issues = detectDatabaseAnomalies({
+      users,
+      menu,
+      orders,
+      payments,
+      deliveries,
+    });
+    if (issues.length === 0) {
+      showToast('Database integrity scan passed: 0 orphan keys or table crashes found.');
+      return 0;
+    }
+    setCrashLogs((prev) => {
+      let next = prev;
+      for (const issue of issues) {
+        next = [
+          {
+            id: nextId(next),
+            code: issue.code,
+            severity: issue.severity,
+            table: issue.table,
+            operation: 'INTEGRITY_SCAN',
+            message: issue.message,
+            stackSummary: `at detectDatabaseAnomalies (store/logic.ts)\ntable=${issue.table}`,
+            date: todayIso(),
+            timestamp: nowTimeLabel(),
+            status: 'Open',
+          },
+          ...next,
+        ];
+      }
+      return next;
+    });
+    showToast(`Integrity scan flagged ${issues.length} issue(s) in Crash Logs.`);
+    return issues.length;
   };
 
   const resetDemoData = () => {
@@ -808,9 +1398,13 @@ export function GoodFoodProvider({ children }: { children: React.ReactNode }) {
     setPromos(fresh.promos);
     setOrders(fresh.orders);
     setPayments(fresh.payments);
+    setCashLogs(fresh.cashLogs);
+    setCrashLogs(fresh.crashLogs);
     setDeliveries(fresh.deliveries);
     setTickets(fresh.tickets);
     setFeedback(fresh.feedback);
+    setCommunityPosts(fresh.communityPosts);
+    setCustomerChatMessages(fresh.customerChatMessages);
     setInventory(fresh.inventory);
     setRecipes(fresh.recipes);
     setInboxEmails(fresh.inboxEmails);
@@ -832,9 +1426,13 @@ export function GoodFoodProvider({ children }: { children: React.ReactNode }) {
         promos,
         orders,
         payments,
+        cashLogs,
+        crashLogs,
         deliveries,
         tickets,
         feedback,
+        communityPosts,
+        customerChatMessages,
         inventory,
         recipes,
         inboxEmails,
@@ -854,6 +1452,11 @@ export function GoodFoodProvider({ children }: { children: React.ReactNode }) {
         signUp,
         logout,
         updateProfile,
+        subscribeMembership,
+        cancelMembership,
+        requestStudentVerification,
+        confirmStudentVerificationCode,
+        adminSetStudentStatus,
         addToCart,
         setCartQty,
         clearCart,
@@ -869,6 +1472,7 @@ export function GoodFoodProvider({ children }: { children: React.ReactNode }) {
         assignRider,
         settlePayment,
         refundPayment,
+        addCashLog,
         addMenuItem,
         updateMenuItem,
         deleteMenuItem,
@@ -889,6 +1493,14 @@ export function GoodFoodProvider({ children }: { children: React.ReactNode }) {
         triageEmailToTicket,
         submitFeedback,
         replyFeedback,
+        createCommunityPost,
+        toggleLikePost,
+        replyCommunityPost,
+        sendCustomerChatMessage,
+        logDatabaseCrash,
+        updateCrashLogStatus,
+        clearResolvedCrashLogs,
+        runDatabaseDiagnostic,
       }}
     >
       {children}

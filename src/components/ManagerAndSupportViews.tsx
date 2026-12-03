@@ -11,6 +11,7 @@ import {
   RefreshCw,
   Send,
   Sparkles,
+  Star,
   Trash2,
   UserPlus,
 } from 'lucide-react';
@@ -525,92 +526,186 @@ export const PaymentsLedgerView: React.FC = () => {
 };
 
 export const SupportStaffView: React.FC = () => {
-  const { tickets, setTicketStatus, replyTicket, inboxEmails, triageEmailToTicket } =
-    useGoodFood();
+  const {
+    tickets,
+    setTicketStatus,
+    replyTicket,
+    inboxEmails,
+    triageEmailToTicket,
+    feedback,
+    menu,
+    replyFeedback,
+    createTicket,
+  } = useGoodFood();
   const [replyDrafts, setReplyDrafts] = useState<Record<number, string>>({});
+  const [fbReplyDrafts, setFbReplyDrafts] = useState<Record<number, string>>({});
 
   return (
     <div className="grid lg:grid-cols-3 gap-6">
-      {/* Ticket Queue */}
-      <div className="lg:col-span-2 space-y-3">
-        <div className="flex items-center justify-between">
-          <h2 className="text-lg font-extrabold text-[#071C46] dark:text-white flex items-center gap-2">
-            <MessageSquare className="w-5 h-5 text-[#F5297F]" />
-            <span>Active Support Tickets ({tickets.length})</span>
-          </h2>
+      {/* Ticket Queue + Customer Feedback Queue */}
+      <div className="lg:col-span-2 space-y-6">
+        <div className="space-y-3">
+          <div className="flex items-center justify-between">
+            <h2 className="text-lg font-extrabold text-[#071C46] dark:text-white flex items-center gap-2">
+              <MessageSquare className="w-5 h-5 text-[#F5297F]" />
+              <span>Active Support Tickets ({tickets.length})</span>
+            </h2>
+          </div>
+
+          {tickets.map((t) => (
+            <article
+              key={t.id}
+              className="p-5 rounded-3xl bg-white dark:bg-[#1C1C24] border border-[#FABFD7]/80 dark:border-[#2D2D3A] space-y-3"
+            >
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div>
+                  <div className="text-xs font-bold text-[#F5297F]">
+                    #{t.id} · {t.category} · {t.priority} Priority
+                  </div>
+                  <h3 className="text-base font-extrabold text-[#071C46] dark:text-white">
+                    {t.subject}
+                  </h3>
+                  <p className="text-xs text-[#5D6581] dark:text-[#A1A1AA] mt-0.5">{t.message}</p>
+                </div>
+                <select
+                  aria-label={`Ticket #${t.id} status`}
+                  value={t.status}
+                  onChange={(e) => setTicketStatus(t.id, e.target.value as TicketStatus)}
+                  className="px-3 py-1.5 rounded-full border border-[#FABFD7] dark:border-[#2D2D3A] bg-white dark:bg-[#121216] text-xs font-bold"
+                >
+                  {TICKET_STATUSES.map((s) => (
+                    <option key={s} value={s}>
+                      {s}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {t.replies.length > 0 && (
+                <div className="space-y-1.5 pt-1">
+                  {t.replies.map((r) => (
+                    <div
+                      key={r.id}
+                      className="p-3 rounded-2xl bg-[#FAE3EB]/50 dark:bg-[#262632] text-xs"
+                    >
+                      <div className="font-bold text-[#071C46] dark:text-[#FB9CBE]">
+                        {r.author} · {r.role} · {r.time}
+                      </div>
+                      <p className="mt-0.5">{r.body}</p>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <div className="flex items-center gap-2 pt-1">
+                <input
+                  type="text"
+                  value={replyDrafts[t.id] ?? ''}
+                  onChange={(e) =>
+                    setReplyDrafts((prev) => ({ ...prev, [t.id]: e.target.value }))
+                  }
+                  placeholder="Write a reply to customer..."
+                  className="flex-1 px-4 py-2 rounded-full border border-[#FABFD7] dark:border-[#2D2D3A] bg-white dark:bg-[#121216] text-xs"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    const body = replyDrafts[t.id] ?? '';
+                    if (!body.trim()) return;
+                    replyTicket(t.id, body);
+                    setReplyDrafts((prev) => ({ ...prev, [t.id]: '' }));
+                  }}
+                  className="inline-flex items-center gap-1 px-4 py-2 rounded-full bg-[#F5297F] text-white text-xs font-bold cursor-pointer"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                  <span>Reply</span>
+                </button>
+              </div>
+            </article>
+          ))}
         </div>
 
-        {tickets.map((t) => (
-          <article
-            key={t.id}
-            className="p-5 rounded-3xl bg-white dark:bg-[#1C1C24] border border-[#FABFD7]/80 dark:border-[#2D2D3A] space-y-3"
-          >
-            <div className="flex flex-wrap items-start justify-between gap-2">
-              <div>
-                <div className="text-xs font-bold text-[#F5297F]">
-                  #{t.id} · {t.category} · {t.priority} Priority
-                </div>
-                <h3 className="text-base font-extrabold text-[#071C46] dark:text-white">
-                  {t.subject}
-                </h3>
-                <p className="text-xs text-[#5D6581] dark:text-[#A1A1AA] mt-0.5">{t.message}</p>
-              </div>
-              <select
-                aria-label={`Ticket #${t.id} status`}
-                value={t.status}
-                onChange={(e) => setTicketStatus(t.id, e.target.value as TicketStatus)}
-                className="px-3 py-1.5 rounded-full border border-[#FABFD7] dark:border-[#2D2D3A] bg-white dark:bg-[#121216] text-xs font-bold"
+        {/* Customer Feedback & Constructive Criticism */}
+        <div className="space-y-3">
+          <h2 className="text-lg font-extrabold text-[#071C46] dark:text-white flex items-center gap-2">
+            <Star className="w-5 h-5 text-[#F5297F]" />
+            <span>Customer Feedback & Constructive Criticism ({feedback.length})</span>
+          </h2>
+          {feedback.map((f) => {
+            const dish = f.dishId ? menu.find((m) => m.id === f.dishId) : undefined;
+            return (
+              <article
+                key={f.id}
+                className="p-4 rounded-3xl bg-white dark:bg-[#1C1C24] border border-[#FABFD7]/80 dark:border-[#2D2D3A] space-y-2.5"
               >
-                {TICKET_STATUSES.map((s) => (
-                  <option key={s} value={s}>
-                    {s}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            {t.replies.length > 0 && (
-              <div className="space-y-1.5 pt-1">
-                {t.replies.map((r) => (
-                  <div
-                    key={r.id}
-                    className="p-3 rounded-2xl bg-[#FAE3EB]/50 dark:bg-[#262632] text-xs"
-                  >
-                    <div className="font-bold text-[#071C46] dark:text-[#FB9CBE]">
-                      {r.author} · {r.role} · {r.time}
-                    </div>
-                    <p className="mt-0.5">{r.body}</p>
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <div>
+                    <span className="font-bold text-[#F5297F]">{f.category}</span>
+                    <span className="mx-1.5">·</span>
+                    <span className="font-bold text-[#071C46] dark:text-white">
+                      {f.userEmoji || '😋'} {f.userName}
+                    </span>
+                    <span className="text-[#5D6581] dark:text-[#A1A1AA] ml-1.5">
+                      To {f.target ?? 'Restaurant'}
+                      {dish ? ` (${dish.name})` : ''}
+                    </span>
                   </div>
-                ))}
-              </div>
-            )}
-
-            <div className="flex items-center gap-2 pt-1">
-              <input
-                type="text"
-                value={replyDrafts[t.id] ?? ''}
-                onChange={(e) =>
-                  setReplyDrafts((prev) => ({ ...prev, [t.id]: e.target.value }))
-                }
-                placeholder="Write a reply to customer..."
-                className="flex-1 px-4 py-2 rounded-full border border-[#FABFD7] dark:border-[#2D2D3A] bg-white dark:bg-[#121216] text-xs"
-              />
-              <button
-                type="button"
-                onClick={() => {
-                  const body = replyDrafts[t.id] ?? '';
-                  if (!body.trim()) return;
-                  replyTicket(t.id, body);
-                  setReplyDrafts((prev) => ({ ...prev, [t.id]: '' }));
-                }}
-                className="inline-flex items-center gap-1 px-4 py-2 rounded-full bg-[#F5297F] text-white text-xs font-bold cursor-pointer"
-              >
-                <Send className="w-3.5 h-3.5" />
-                <span>Reply</span>
-              </button>
-            </div>
-          </article>
-        ))}
+                  <div className="flex items-center gap-2">
+                    <span className="font-bold text-[#F5297F]">{'★'.repeat(f.rating)}</span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        createTicket(
+                          `Feedback Follow-up: ${f.category}`,
+                          `${f.userName}: ${f.comment}`,
+                          f.category,
+                        )
+                      }
+                      className="text-[11px] font-bold text-[#071C46] dark:text-[#FB9CBE] hover:underline cursor-pointer"
+                    >
+                      + Create Ticket
+                    </button>
+                  </div>
+                </div>
+                <p className="text-xs text-[#071C46] dark:text-[#E2E8F0]">{f.comment}</p>
+                {f.restaurantReply && (
+                  <div className="p-2.5 rounded-xl bg-emerald-500/10 text-xs text-emerald-800 dark:text-emerald-300">
+                    <span className="font-bold">Kitchen:</span> {f.restaurantReply}
+                  </div>
+                )}
+                {f.staffReply && (
+                  <div className="p-2.5 rounded-xl bg-[#FAE3EB]/50 dark:bg-[#262632] text-xs">
+                    <span className="font-bold">Support Reply:</span> {f.staffReply}
+                  </div>
+                )}
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    value={fbReplyDrafts[f.id] ?? ''}
+                    onChange={(e) =>
+                      setFbReplyDrafts((prev) => ({ ...prev, [f.id]: e.target.value }))
+                    }
+                    placeholder="Reply as Support Staff..."
+                    aria-label={`Support reply for feedback #${f.id}`}
+                    className="flex-1 px-3.5 py-1.5 rounded-full border border-[#FABFD7] dark:border-[#2D2D3A] bg-white dark:bg-[#121216] text-xs"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const body = fbReplyDrafts[f.id] ?? '';
+                      if (!body.trim()) return;
+                      replyFeedback(f.id, body);
+                      setFbReplyDrafts((prev) => ({ ...prev, [f.id]: '' }));
+                    }}
+                    className="px-3.5 py-1.5 rounded-full bg-[#071C46] dark:bg-[#F5297F] text-white text-xs font-bold cursor-pointer"
+                  >
+                    Post Support Reply
+                  </button>
+                </div>
+              </article>
+            );
+          })}
+        </div>
       </div>
 
       {/* AI Email & Feedback Triage Automation */}
