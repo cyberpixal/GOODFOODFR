@@ -1,0 +1,150 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  body {
+    font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+  }
+
+  .tabular-nums,
+  code,
+  pre,
+  .font-mono {
+    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/*
+ * From Uiverse.io by JustCode14 - https://uiverse.io/JustCode14/red-dingo-61
+ * MIT License, Copyright (c) JustCode14
+ * Scoped with .gf-daynight- prefix to prevent style collisions.
+ */
+.gf-daynight-switch {
+  font-size: 14px;
+  position: relative;
+  display: inline-block;
+  width: 4em;
+  height: 2.2em;
+  border-radius: 30px;
+  box-shadow: 0 0 10px rgba(0, 0, 0, 0.12);
+  flex-shrink: 0;
+}
+
+.gf-daynight-switch input {
+  opacity: 0;
+  width: 0;
+  height: 0;
+  position: absolute;
+}
+
+.gf-daynight-slider {
+  position: absolute;
+  cursor: pointer;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background-color: #2a2a2a;
+  transition: 0.4s;
+  border-radius: 30px;
+  overflow: hidden;
+}
+
+.gf-daynight-slider:before {
+  position: absolute;
+  content: "";
+  height: 1.2em;
+  width: 1.2em;
+  border-radius: 20px;
+  left: 0.5em;
+  bottom: 0.5em;
+  transition: 0.4s;
+  transition-timing-function: cubic-bezier(0.81, -0.04, 0.38, 1.5);
+  box-shadow: inset 8px -4px 0px 0px #fff;
+}
+
+.gf-daynight-switch input:checked + .gf-daynight-slider {
+  background-color: #00a6ff;
+}
+
+.gf-daynight-switch input:checked + .gf-daynight-slider:before {
+  transform: translateX(1.8em);
+  box-shadow: inset 15px -4px 0px 15px #ffcf48;
+}
+
+.gf-daynight-star {
+  background-color: #fff;
+  border-radius: 50%;
+  position: absolute;
+  width: 5px;
+  height: 5px;
+  transition: all 0.4s;
+}
+
+.gf-daynight-star-1 {
+  left: 2.5em;
+  top: 0.5em;
+}
+
+.gf-daynight-star-2 {
+  left: 2.2em;
+  top: 1.2em;
+}
+
+.gf-daynight-star-3 {
+  left: 3em;
+  top: 0.9em;
+}
+
+.gf-daynight-switch input:checked ~ .gf-daynight-slider .gf-daynight-star {
+  opacity: 0;
+}
+
+.gf-daynight-cloud {
+  width: 3.5em;
+  position: absolute;
+  bottom: -1.4em;
+  left: -1.1em;
+  opacity: 0;
+  transition: all 0.4s;
+  pointer-events: none;
+}
+
+.gf-daynight-switch input:checked ~ .gf-daynight-slider .gf-daynight-cloud {
+  opacity: 1;
+}
+
+/* Poster wall opposing vertical scroll animations */
+@keyframes gf-scroll-up {
+  0% {
+    transform: translateY(0%);
+  }
+  100% {
+    transform: translateY(-50%);
+  }
+}
+
+@keyframes gf-scroll-down {
+  0% {
+    transform: translateY(-50%);
+  }
+  100% {
+    transform: translateY(0%);
+  }
+}
+
+.gf-poster-up {
+  animation: gf-scroll-up 48s linear infinite;
+}
+
+.gf-poster-down {
+  animation: gf-scroll-down 48s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gf-poster-up,
+  .gf-poster-down {
+    animation: none;
+  }
+}

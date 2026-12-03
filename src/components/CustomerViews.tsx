@@ -1,0 +1,1255 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  ArrowRight,
+  Bell,
+  Camera,
+  CheckCircle2,
+  Clock,
+  Eye,
+  Flame,
+  Heart,
+  Home,
+  LayoutGrid,
+  LifeBuoy,
+  LogOut,
+  MapPin,
+  Minus,
+  Plus,
+  ReceiptText,
+  Search,
+  ShoppingBag,
+  SlidersHorizontal,
+  Star,
+  Tag,
+  User as UserIcon,
+  X,
+} from 'lucide-react';
+import { useGoodFood } from '../store/GoodFoodContext';
+import { formatProofSummary, getUnitsSold, isPromoValid, rm } from '../store/logic';
+import { IMG_HERO_FEAST } from '../store/seed';
+import type { Delivery, MenuItem, Order, OrderStatus } from '../store/types';
+import { CheckoutModal } from './CheckoutModal';
+import { DayNightSwitch } from './DayNightSwitch';
+import { GoodFoodLogo } from './GoodFoodLogo';
+import { MagneticBottomDock, type DockNavItem } from './MagneticDock';
+import { ProofViewerModal } from './ProofOfDeliveryModal';
+
+type CustomerTab = 'home' | 'menu' | 'orders' | 'offers' | 'profile' | 'support';
+
+const TRACKING_STEPS: OrderStatus[] = [
+  'Pending',
+  'Preparing',
+  'Out for delivery',
+  'Delivered',
+];
+
+export const CustomerShell: React.FC = () => {
+  const {
+    me,
+    menu,
+    restaurants,
+    orders,
+    deliveries,
+    users,
+    promos,
+    tickets,
+    payments,
+    cart,
+    cartCount,
+    cartSubtotal,
+    favourites,
+    orderMode,
+    setOrderMode,
+    setPromoPrefill,
+    addToCart,
+    toggleFavourite,
+    updateProfile,
+    createTicket,
+    logout,
+    showToast,
+  } = useGoodFood();
+
+  const [tab, setTab] = useState<CustomerTab>('home');
+  const [search, setSearch] = useState('');
+  const [category, setCategory] = useState('All Items');
+  const [sortBy, setSortBy] = useState<'popular' | 'low' | 'high'>('popular');
+  const [availableOnly, setAvailableOnly] = useState(true);
+  const [restFilter, setRestFilter] = useState<number | null>(null);
+  const [showFilters, setShowFilters] = useState(false);
+  const [showNotices, setShowNotices] = useState(false);
+  const [checkoutOpen, setCheckoutOpen] = useState(false);
+  const [selectedDish, setSelectedDish] = useState<MenuItem | null>(null);
+  const [dishQty, setDishQty] = useState(1);
+  const [dishAddons, setDishAddons] = useState<string[]>([]);
+  const [trackingOrder, setTrackingOrder] = useState<Order | null>(null);
+  const [proofDelivery, setProofDelivery] = useState<Delivery | null>(null);
+
+  // Support ticket state
+  const [ticketSub, setTicketSub] = useState('');
+  const [ticketMsg, setTicketMsg] = useState('');
+
+  // Profile edit state
+  const [bioDraft, setBioDraft] = useState(me?.bio ?? '');
+  const [addrDraft, setAddrDraft] = useState(me?.address ?? '');
+
+  useEffect(() => {
+    setBioDraft(me?.bio ?? '');
+    setAddrDraft(me?.address ?? '');
+  }, [me?.id, me?.bio, me?.address]);
+
+  const soldMap = useMemo(() => getUnitsSold(orders), [orders]);
+  const myFavs = me ? favourites[me.id] ?? [] : [];
+  const myOrders = useMemo(
+    () => orders.filter((o) => o.customerId === me?.id),
+    [orders, me],
+  );
+  const myTickets = useMemo(
+    () => tickets.filter((t) => t.userId === me?.id),
+    [tickets, me],
+  );
+
+  const categories = useMemo(
+    () => ['All Items', ...Array.from(new Set(menu.map((m) => m.category)))],
+    [menu],
+  );
+
+  const filteredMenu = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    const list = menu.filter((m) => {
+      const restName = restaurants.find((r) => r.id === m.restId)?.name ?? '';
+      return (
+        (category === 'All Items' || m.category === category) &&
+        (!availableOnly || m.available) &&
+        (restFilter === null || m.restId === restFilter) &&
+        `${m.name} ${m.category} ${m.description} ${restName}`.toLowerCase().includes(q)
+      );
+    });
+    list.sort((a, b) => {
+      if (sortBy === 'low') return a.price - b.price;
+      if (sortBy === 'high') return b.price - a.price;
+      return (soldMap[b.id] ?? 0) - (soldMap[a.id] ?? 0) || a.id - b.id;
+    });
+    return list;
+  }, [menu, restaurants, category, availableOnly, restFilter, search, sortBy, soldMap]);
+
+  const activeNotices = useMemo(
+    () => [
+      ...myOrders
+        .filter((o) => o.status !== 'Delivered' && o.status !== 'Cancelled')
+        .map((o) => ({
+          id: `o-${o.id}`,
+          title: `Order #${o.id} · ${o.status}`,
+          detail: `${o.mode} · ${rm(o.total)}`,
+          go: () => {
+            setShowNotices(false);
+            setTab('orders');
+          },
+        })),
+      ...myTickets
+        .filter((t) => t.status !== 'Open')
+        .map((t) => ({
+          id: `t-${t.id}`,
+          title: `Ticket #${t.id} · ${t.status}`,
+          detail: t.subject,
+          go: () => {
+            setShowNotices(false);
+            setTab('support');
+          },
+        })),
+    ],
+    [myOrders, myTickets],
+  );
+
+  const openDishModal = (item: MenuItem) => {
+    setSelectedDish(item);
+    setDishQty(1);
+    setDishAddons([]);
+  };
+
+  const handleAddFromModal = () => {
+    if (!selectedDish) return;
+    addToCart(selectedDish.id, dishQty, dishAddons);
+    setSelectedDish(null);
+  };
+
+  const dockItems: DockNavItem[] = [
+    { id: 'home', label: 'Home', icon: <Home className="w-5 h-5" /> },
+    { id: 'menu', label: 'Menu', icon: <LayoutGrid className="w-5 h-5" /> },
+    {
+      id: 'orders',
+      label: 'Orders',
+      icon: <ReceiptText className="w-5 h-5" />,
+      badge: myOrders.filter((o) => o.status !== 'Delivered' && o.status !== 'Cancelled').length,
+    },
+    { id: 'offers', label: 'Offers', icon: <Tag className="w-5 h-5" /> },
+    { id: 'profile', label: 'Profile', icon: <UserIcon className="w-5 h-5" /> },
+  ];
+
+  const firstName = me?.name.split(' ')[0] ?? 'Foodie';
+
+  return (
+    <div className="min-h-screen bg-[#FEFDFD] dark:bg-[#121216] text-[#071C46] dark:text-[#F8FAFC] pb-28">
+      {/* Top Bar */}
+      <header className="sticky top-0 z-30 bg-[#FEFDFD]/95 dark:bg-[#121216]/95 border-b border-[#FABFD7]/50 dark:border-[#2D2D3A]">
+        <div className="max-w-5xl mx-auto px-3 sm:px-4 py-2.5 sm:py-3 flex items-center justify-between gap-2 sm:gap-4">
+          <button
+            type="button"
+            onClick={() => setTab('home')}
+            className="cursor-pointer focus-visible:outline-2 focus-visible:outline-[#F5297F] rounded-lg shrink-0"
+          >
+            <GoodFoodLogo size={26} />
+          </button>
+
+          <div className="flex items-center gap-1.5 sm:gap-3 shrink-0">
+            <DayNightSwitch className="scale-90 sm:scale-100 origin-right" />
+
+            <button
+              type="button"
+              onClick={() => setTab('support')}
+              aria-label="Customer Support"
+              title="Support Tickets"
+              className="p-2 sm:p-2.5 rounded-2xl bg-white dark:bg-[#1C1C24] border border-[#FABFD7]/70 dark:border-[#2D2D3A] text-[#071C46] dark:text-[#E2E8F0] hover:border-[#F5297F] cursor-pointer"
+            >
+              <LifeBuoy className="w-4 h-4" />
+            </button>
+
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setShowNotices((n) => !n)}
+                aria-label="Notifications"
+                className="relative p-2 sm:p-2.5 rounded-2xl bg-white dark:bg-[#1C1C24] border border-[#FABFD7]/70 dark:border-[#2D2D3A] text-[#071C46] dark:text-[#E2E8F0] hover:border-[#F5297F] cursor-pointer"
+              >
+                <Bell className="w-4 h-4" />
+                {activeNotices.length > 0 && (
+                  <span className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-[#F5297F] text-white text-[10px] font-bold flex items-center justify-center tabular-nums">
+                    {activeNotices.length}
+                  </span>
+                )}
+              </button>
+
+              {showNotices && (
+                <div className="absolute right-0 mt-2 w-72 rounded-2xl bg-white dark:bg-[#1C1C24] border border-[#FABFD7] dark:border-[#2D2D3A] shadow-xl p-3 z-40">
+                  <div className="text-xs font-extrabold text-[#071C46] dark:text-white mb-2">
+                    Live Updates
+                  </div>
+                  {activeNotices.length === 0 ? (
+                    <p className="text-xs text-[#5D6581] dark:text-[#A1A1AA] py-2">
+                      You are all caught up.
+                    </p>
+                  ) : (
+                    <div className="space-y-1.5">
+                      {activeNotices.map((n) => (
+                        <button
+                          key={n.id}
+                          type="button"
+                          onClick={n.go}
+                          className="w-full text-left p-2 rounded-xl hover:bg-[#FAE3EB]/60 dark:hover:bg-[#262632] cursor-pointer"
+                        >
+                          <div className="text-xs font-bold text-[#071C46] dark:text-white">
+                            {n.title}
+                          </div>
+                          <div className="text-[11px] text-[#5D6581] dark:text-[#A1A1AA]">
+                            {n.detail}
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                if (cartCount === 0) {
+                  showToast('Your cart is empty. Tap + on any dish to add it.');
+                  return;
+                }
+                setCheckoutOpen(true);
+              }}
+              aria-label="Open shopping cart"
+              className="inline-flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3.5 py-2 rounded-full bg-[#F5297F] hover:bg-[#d91e6d] text-white text-xs font-bold transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <ShoppingBag className="w-4 h-4" />
+              <span className="tabular-nums sm:hidden">{cartCount}</span>
+              <span className="tabular-nums hidden sm:inline">
+                Cart ({cartCount}){cartCount > 0 ? ` · ${rm(cartSubtotal)}` : ''}
+              </span>
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <main className="max-w-5xl mx-auto px-4 pt-5 space-y-6">
+        {(tab === 'home' || tab === 'menu') && (
+          <>
+            {tab === 'home' && (
+              <section className="flex flex-col md:flex-row md:items-end justify-between gap-4">
+                <div>
+                  <p className="text-sm font-semibold text-[#5D6581] dark:text-[#A1A1AA]">
+                    Hi, {firstName} — delivering to {me?.address || 'Kuala Lumpur'}
+                  </p>
+                  <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-[#071C46] dark:text-white mt-0.5 text-balance">
+                    Crispy. Juicy. Always Delicious.
+                  </h1>
+                </div>
+
+                {/* Fulfillment Mode Picker */}
+                <div className="inline-flex p-1 rounded-full bg-[#FAE3EB] dark:bg-[#1C1C24] border border-[#FABFD7]/50 dark:border-[#2D2D3A] self-start">
+                  {(['Delivery', 'Dine In', 'Self Collect'] as const).map((m) => (
+                    <button
+                      key={m}
+                      type="button"
+                      onClick={() => setOrderMode(m)}
+                      className={`px-3.5 py-1.5 rounded-full text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                        orderMode === m
+                          ? 'bg-[#071C46] text-white dark:bg-[#F5297F]'
+                          : 'text-[#071C46] dark:text-[#A1A1AA]'
+                      }`}
+                    >
+                      {m}
+                    </button>
+                  ))}
+                </div>
+              </section>
+            )}
+
+            {/* Search + Filter Row */}
+            <div className="flex items-center gap-2.5">
+              <div className="relative flex-1">
+                <Search className="w-4 h-4 text-[#5D6581] dark:text-[#A1A1AA] absolute left-4 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Search chicken rice, noodles, sambal, drinks..."
+                  aria-label="Search dishes"
+                  className="w-full pl-11 pr-10 py-3 rounded-full bg-white dark:bg-[#1C1C24] border border-[#FABFD7] dark:border-[#2D2D3A] text-sm focus:outline-none focus:border-[#071C46] dark:focus:border-[#F5297F]"
+                />
+                {search && (
+                  <button
+                    type="button"
+                    onClick={() => setSearch('')}
+                    aria-label="Clear search"
+                    className="absolute right-3.5 top-1/2 -translate-y-1/2 text-[#5D6581] cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowFilters(true)}
+                aria-label="Sort and filter"
+                className="inline-flex items-center gap-2 px-4 py-3 rounded-full bg-white dark:bg-[#1C1C24] border border-[#FABFD7] dark:border-[#2D2D3A] text-xs font-bold hover:border-[#F5297F] cursor-pointer whitespace-nowrap"
+              >
+                <SlidersHorizontal className="w-4 h-4 text-[#F5297F]" />
+                <span>Filter</span>
+              </button>
+            </div>
+
+            {tab === 'home' && (
+              /* Hero Promo Banner */
+              <section className="relative rounded-[28px] overflow-hidden bg-[#071C46] text-white grid md:grid-cols-2 items-stretch border border-[#FABFD7]/40 dark:border-[#2D2D3A]">
+                <div className="p-6 sm:p-8 flex flex-col justify-center gap-3 z-10">
+                  <span className="text-xs font-bold uppercase tracking-widest text-[#FB9CBE]">
+                    Hot & Fresh Kitchen
+                  </span>
+                  <h2 className="text-2xl sm:text-3xl font-extrabold leading-tight text-balance">
+                    Crave the authentic GOODFOOD taste!
+                  </h2>
+                  <p className="text-sm text-[#FAE3EB]/85 max-w-md">
+                    Use code <span className="font-mono font-bold text-[#FB9CBE]">WELCOME10</span> for
+                    10% off or <span className="font-mono font-bold text-[#FB9CBE]">FREEDELIVERY</span>{' '}
+                    at checkout.
+                  </p>
+                  <div className="pt-1 flex flex-wrap items-center gap-2.5 sm:gap-3">
+                    <button
+                      type="button"
+                      onClick={() => setTab('menu')}
+                      className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-[#F5297F] hover:bg-[#d91e6d] text-white text-sm font-bold cursor-pointer"
+                    >
+                      <span>Order Now</span>
+                      <ArrowRight className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPromoPrefill('WELCOME10');
+                        showToast('Promo code WELCOME10 ready for checkout.');
+                      }}
+                      className="px-4 py-2.5 rounded-full bg-white/10 hover:bg-white/20 text-xs font-bold cursor-pointer"
+                    >
+                      Apply WELCOME10
+                    </button>
+                  </div>
+                </div>
+                <div className="relative min-h-[200px] md:min-h-[250px]">
+                  <img
+                    src={IMG_HERO_FEAST}
+                    alt="Malaysian street food feast spread"
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-cover"
+                  />
+                  <div className="absolute inset-0 bg-gradient-to-r from-[#071C46] via-[#071C46]/30 to-transparent md:block hidden" />
+                </div>
+              </section>
+            )}
+
+            {/* Circular Categories Row */}
+            <section aria-label="Categories" className="flex items-center gap-3 overflow-x-auto pb-1">
+              {categories.map((cat) => {
+                const sample = menu.find((m) => m.category === cat);
+                const selected = category === cat;
+                return (
+                  <button
+                    key={cat}
+                    type="button"
+                    onClick={() => setCategory(cat)}
+                    className="flex flex-col items-center gap-1.5 shrink-0 cursor-pointer group"
+                  >
+                    <span
+                      className={`w-16 h-16 rounded-full p-1 border-2 transition-colors overflow-hidden flex items-center justify-center ${
+                        selected
+                          ? 'border-[#F5297F] bg-[#FB9CBE]/30'
+                          : 'border-[#FABFD7] dark:border-[#2D2D3A] bg-white dark:bg-[#1C1C24]'
+                      }`}
+                    >
+                      {sample ? (
+                        <img
+                          src={sample.imageUrl}
+                          alt={cat}
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full rounded-full object-cover"
+                        />
+                      ) : (
+                        <LayoutGrid className="w-6 h-6 text-[#F5297F]" />
+                      )}
+                    </span>
+                    <span
+                      className={`text-xs font-bold whitespace-nowrap ${
+                        selected
+                          ? 'text-[#F5297F]'
+                          : 'text-[#071C46] dark:text-[#A1A1AA]'
+                      }`}
+                    >
+                      {cat}
+                    </span>
+                  </button>
+                );
+              })}
+            </section>
+
+            {/* Popular Dishes Grid */}
+            <section>
+              <div className="flex items-center justify-between mb-3">
+                <h2 className="text-lg font-extrabold text-[#071C46] dark:text-white">
+                  {category === 'All Items' ? 'Popular Dishes' : category}
+                </h2>
+                {tab === 'home' && (
+                  <button
+                    type="button"
+                    onClick={() => setTab('menu')}
+                    className="text-xs font-bold text-[#F5297F] hover:underline inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <span>View All</span>
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+
+              {filteredMenu.length === 0 ? (
+                <div className="p-8 rounded-3xl bg-white dark:bg-[#1C1C24] border border-[#FABFD7] dark:border-[#2D2D3A] text-center space-y-3">
+                  <p className="text-sm text-[#5D6581] dark:text-[#A1A1AA]">
+                    No dishes match your search or filters.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSearch('');
+                      setCategory('All Items');
+                      setRestFilter(null);
+                      setAvailableOnly(true);
+                    }}
+                    className="px-4 py-2 rounded-full border border-[#F5297F] text-xs font-bold text-[#F5297F] cursor-pointer"
+                  >
+                    Reset Filters
+                  </button>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                  {filteredMenu.map((item) => {
+                    const isFav = myFavs.includes(item.id);
+                    const inCartQty = cart[item.id]?.qty ?? 0;
+                    const soldCount = soldMap[item.id] ?? 0;
+                    const restName =
+                      restaurants.find((r) => r.id === item.restId)?.name ?? 'Pelita Restaurant';
+
+                    return (
+                      <article
+                        key={item.id}
+                        className="rounded-3xl bg-white dark:bg-[#1C1C24] border border-[#FABFD7]/70 dark:border-[#2D2D3A] overflow-hidden flex flex-col transition-transform duration-150 hover:-translate-y-0.5"
+                      >
+                        <div className="relative h-44 bg-[#FAE3EB]/30 dark:bg-[#262632]">
+                          <button
+                            type="button"
+                            onClick={() => openDishModal(item)}
+                            className="w-full h-full block cursor-pointer"
+                            aria-label={`Inspect ${item.name}`}
+                          >
+                            <img
+                              src={item.imageUrl}
+                              alt={item.name}
+                              referrerPolicy="no-referrer"
+                              className="w-full h-full object-cover"
+                            />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => toggleFavourite(item.id)}
+                            aria-label={isFav ? `Remove ${item.name} from favourites` : `Add ${item.name} to favourites`}
+                            className="absolute top-3 right-3 w-8 h-8 rounded-full bg-white/95 dark:bg-[#1C1C24]/95 flex items-center justify-center shadow cursor-pointer"
+                          >
+                            <Heart
+                              className={`w-4 h-4 ${
+                                isFav ? 'fill-[#F5297F] text-[#F5297F]' : 'text-[#5D6581]'
+                              }`}
+                            />
+                          </button>
+                        </div>
+
+                        <div className="p-4 flex-1 flex flex-col justify-between gap-3">
+                          <div>
+                            <div className="flex items-center gap-1.5 text-[11px] font-medium text-[#5D6581] dark:text-[#A1A1AA]">
+                              <span>{item.category}</span>
+                              <span>·</span>
+                              <span>{restName}</span>
+                              {!item.available && (
+                                <>
+                                  <span>·</span>
+                                  <span className="text-[#F5297F] font-bold">Sold out</span>
+                                </>
+                              )}
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => openDishModal(item)}
+                              className="text-left text-base font-extrabold text-[#071C46] dark:text-white mt-0.5 hover:text-[#F5297F] cursor-pointer"
+                            >
+                              {item.name}
+                            </button>
+                            <p className="text-xs text-[#5D6581] dark:text-[#A1A1AA] line-clamp-2 mt-1">
+                              {item.description}
+                            </p>
+                          </div>
+
+                          <div className="flex items-center justify-between pt-2 border-t border-[#FABFD7]/35 dark:border-[#2D2D3A]">
+                            <div>
+                              <div className="text-base font-extrabold font-mono text-[#071C46] dark:text-white">
+                                {rm(item.price)}
+                              </div>
+                              <div className="text-[11px] text-[#5D6581] dark:text-[#A1A1AA] flex items-center gap-1">
+                                <Clock className="w-3 h-3" />
+                                <span>{item.prepTime}</span>
+                                {soldCount > 0 && (
+                                  <>
+                                    <span>·</span>
+                                    <span>{soldCount} ordered</span>
+                                  </>
+                                )}
+                              </div>
+                            </div>
+
+                            <button
+                              type="button"
+                              disabled={!item.available}
+                              onClick={() => addToCart(item.id, 1)}
+                              aria-label={`Add ${item.name} to cart`}
+                              className="relative inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-[#F5297F] hover:bg-[#d91e6d] disabled:opacity-40 text-white text-xs font-bold cursor-pointer"
+                            >
+                              <Plus className="w-4 h-4" />
+                              <span>{inCartQty > 0 ? `Add (${inCartQty})` : 'Add'}</span>
+                            </button>
+                          </div>
+                        </div>
+                      </article>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+          </>
+        )}
+
+        {/* Orders & Live Tracking Tab */}
+        {tab === 'orders' && (
+          <section className="space-y-4">
+            <h1 className="text-2xl font-extrabold text-[#071C46] dark:text-white">
+              Your Orders & Live Tracking
+            </h1>
+            {myOrders.length === 0 ? (
+              <div className="p-8 rounded-3xl bg-white dark:bg-[#1C1C24] border border-[#FABFD7] dark:border-[#2D2D3A] text-center">
+                <p className="text-sm text-[#5D6581] dark:text-[#A1A1AA]">
+                  No orders yet. Add a dish from the menu!
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {myOrders.map((o) => {
+                  const pay = payments.find((p) => p.orderId === o.id);
+                  const delivery = deliveries.find((d) => d.orderId === o.id);
+                  const rider = users.find((u) => u.id === delivery?.riderUserId);
+                  const hasProof = Boolean(delivery?.pickupPhotoUrl || delivery?.dropoffPhotoUrl);
+                  const stepIdx = TRACKING_STEPS.indexOf(o.status);
+                  return (
+                    <div
+                      key={o.id}
+                      className="p-5 rounded-3xl bg-white dark:bg-[#1C1C24] border border-[#FABFD7]/70 dark:border-[#2D2D3A] space-y-4"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <div className="text-base font-extrabold text-[#071C46] dark:text-white">
+                            Order #{o.id} · <span className="font-mono text-[#F5297F]">{rm(o.total)}</span>
+                          </div>
+                          <div className="text-xs text-[#5D6581] dark:text-[#A1A1AA] mt-0.5">
+                            {o.date} · {o.time} · {o.mode} · {o.address}
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <span className="text-xs font-bold px-3 py-1 rounded-full bg-[#FAE3EB] dark:bg-[#262632] text-[#071C46] dark:text-[#FB9CBE]">
+                            {o.status}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setTrackingOrder(o)}
+                            className="text-xs font-bold text-[#F5297F] hover:underline cursor-pointer"
+                          >
+                            Details
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Timeline Progress */}
+                      {o.status !== 'Cancelled' && (
+                        <div className="grid grid-cols-4 gap-2 pt-1">
+                          {TRACKING_STEPS.map((st, idx) => {
+                            const done = stepIdx >= idx;
+                            return (
+                              <div key={st} className="space-y-1.5">
+                                <div
+                                  className={`h-1.5 rounded-full ${
+                                    done
+                                      ? 'bg-[#F5297F]'
+                                      : 'bg-[#FAE3EB] dark:bg-[#262632]'
+                                  }`}
+                                />
+                                <div
+                                  className={`text-[11px] font-semibold truncate ${
+                                    done
+                                      ? 'text-[#071C46] dark:text-white'
+                                      : 'text-[#5D6581] dark:text-[#A1A1AA]'
+                                  }`}
+                                >
+                                  {st}
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      <div className="text-xs text-[#5D6581] dark:text-[#A1A1AA] flex flex-wrap gap-x-4 gap-y-1">
+                        <span>
+                          Items:{' '}
+                          {o.lines
+                            .map((l) => `${menu.find((m) => m.id === l.itemId)?.name ?? 'Item'} ×${l.qty}`)
+                            .join(', ')}
+                        </span>
+                        {pay && (
+                          <span>
+                            Payment: {pay.method} ({pay.status}
+                            {pay.last4 ? ` •••• ${pay.last4}` : ''})
+                          </span>
+                        )}
+                      </div>
+
+                      {delivery && hasProof && (
+                        <div className="pt-3 border-t border-[#FABFD7]/40 dark:border-[#2D2D3A] flex flex-wrap items-center justify-between gap-3">
+                          <div className="flex items-center gap-3 min-w-0">
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              {delivery.pickupPhotoUrl && (
+                                <img
+                                  src={delivery.pickupPhotoUrl}
+                                  alt={`Pickup proof for Order #${o.id}`}
+                                  referrerPolicy="no-referrer"
+                                  className="w-12 h-9 rounded-lg object-cover border border-[#FABFD7]/80 dark:border-[#2D2D3A]"
+                                />
+                              )}
+                              {delivery.dropoffPhotoUrl && (
+                                <img
+                                  src={delivery.dropoffPhotoUrl}
+                                  alt={`Drop-off proof for Order #${o.id}`}
+                                  referrerPolicy="no-referrer"
+                                  className="w-12 h-9 rounded-lg object-cover border border-emerald-500/50"
+                                />
+                              )}
+                            </div>
+                            <div className="min-w-0 text-xs">
+                              <div className="font-bold text-[#071C46] dark:text-white flex items-center gap-1">
+                                <Camera className="w-3.5 h-3.5 text-[#F5297F] shrink-0" />
+                                <span className="truncate">
+                                  Proof of Delivery · Rider: {rider?.name ?? 'Assigned'}
+                                </span>
+                              </div>
+                              <div className="text-[#5D6581] dark:text-[#A1A1AA] truncate">
+                                {formatProofSummary(delivery)}
+                              </div>
+                            </div>
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() => setProofDelivery(delivery)}
+                            aria-label={`View proof of delivery for Order #${o.id}`}
+                            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full border border-[#FABFD7] dark:border-[#2D2D3A] hover:border-[#F5297F] text-xs font-bold cursor-pointer shrink-0"
+                          >
+                            <Eye className="w-3.5 h-3.5 text-[#F5297F]" />
+                            <span>View Proof</span>
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        )}
+
+        {/* Offers Tab */}
+        {tab === 'offers' && (
+          <section className="space-y-4">
+            <h1 className="text-2xl font-extrabold text-[#071C46] dark:text-white">
+              Active Promo Offers
+            </h1>
+            <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+              {promos
+                .filter((p) => isPromoValid(p))
+                .map((p) => (
+                  <div
+                    key={p.id}
+                    className="p-5 rounded-3xl bg-white dark:bg-[#1C1C24] border border-[#FABFD7]/80 dark:border-[#2D2D3A] flex flex-col justify-between gap-4"
+                  >
+                    <div>
+                      <div className="inline-flex items-center gap-1.5 text-xs font-bold text-[#F5297F]">
+                        <Flame className="w-4 h-4" />
+                        <span>{p.pct > 0 ? `${p.pct}% Discount` : 'Free Delivery'}</span>
+                      </div>
+                      <h3 className="text-xl font-extrabold font-mono text-[#071C46] dark:text-white mt-1">
+                        {p.code}
+                      </h3>
+                      <p className="text-xs text-[#5D6581] dark:text-[#A1A1AA] mt-1">
+                        Valid until {p.end} across all participating kitchens.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPromoPrefill(p.code);
+                        showToast(`Code ${p.code} pre-filled for checkout!`);
+                        setTab('menu');
+                      }}
+                      className="w-full py-2.5 rounded-full bg-[#F5297F] text-white text-xs font-bold cursor-pointer"
+                    >
+                      Use Code & Browse Menu
+                    </button>
+                  </div>
+                ))}
+            </div>
+          </section>
+        )}
+
+        {/* Support Tab */}
+        {tab === 'support' && (
+          <section className="grid md:grid-cols-2 gap-6">
+            <div className="p-5 rounded-3xl bg-white dark:bg-[#1C1C24] border border-[#FABFD7]/80 dark:border-[#2D2D3A] space-y-3">
+              <h2 className="text-lg font-extrabold text-[#071C46] dark:text-white">
+                Open a Support Ticket
+              </h2>
+              <input
+                type="text"
+                value={ticketSub}
+                onChange={(e) => setTicketSub(e.target.value)}
+                placeholder="Subject (e.g. Gate code or missing sauce)"
+                className="w-full px-4 py-2.5 rounded-2xl border border-[#FABFD7] dark:border-[#2D2D3A] bg-white dark:bg-[#121216] text-sm"
+              />
+              <textarea
+                rows={4}
+                value={ticketMsg}
+                onChange={(e) => setTicketMsg(e.target.value)}
+                placeholder="Describe how we can help..."
+                className="w-full px-4 py-2.5 rounded-2xl border border-[#FABFD7] dark:border-[#2D2D3A] bg-white dark:bg-[#121216] text-sm"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  if (!ticketSub.trim() || !ticketMsg.trim()) return;
+                  createTicket(ticketSub, ticketMsg);
+                  setTicketSub('');
+                  setTicketMsg('');
+                }}
+                className="px-5 py-2.5 rounded-full bg-[#F5297F] text-white text-xs font-bold cursor-pointer"
+              >
+                Send Ticket
+              </button>
+            </div>
+
+            <div className="space-y-3">
+              <h2 className="text-lg font-extrabold text-[#071C46] dark:text-white">
+                Your Support History
+              </h2>
+              {myTickets.map((t) => (
+                <div
+                  key={t.id}
+                  className="p-4 rounded-2xl bg-white dark:bg-[#1C1C24] border border-[#FABFD7]/70 dark:border-[#2D2D3A] space-y-2"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-sm font-bold text-[#071C46] dark:text-white">
+                      #{t.id} {t.subject}
+                    </span>
+                    <span className="text-xs font-bold text-[#F5297F]">{t.status}</span>
+                  </div>
+                  <p className="text-xs text-[#5D6581] dark:text-[#A1A1AA]">{t.message}</p>
+                  {t.replies.map((r) => (
+                    <div
+                      key={r.id}
+                      className="p-2.5 rounded-xl bg-[#FAE3EB]/50 dark:bg-[#262632] text-xs"
+                    >
+                      <span className="font-bold">{r.author}:</span> {r.body}
+                    </div>
+                  ))}
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
+
+        {/* Profile Tab */}
+        {tab === 'profile' && me && (
+          <section className="grid md:grid-cols-3 gap-6">
+            <div className="md:col-span-2 p-6 rounded-3xl bg-white dark:bg-[#1C1C24] border border-[#FABFD7]/80 dark:border-[#2D2D3A] space-y-5">
+              <div className="flex items-center gap-4">
+                <div className="w-16 h-16 rounded-full bg-[#FAE3EB] dark:bg-[#262632] flex items-center justify-center text-3xl border-2 border-[#F5297F]">
+                  {me.emoji}
+                </div>
+                <div className="flex-1 min-w-0">
+                  <h2 className="text-xl font-extrabold text-[#071C46] dark:text-white truncate">
+                    {me.name}
+                  </h2>
+                  <p className="text-xs text-[#5D6581] dark:text-[#A1A1AA] font-mono">
+                    @{me.username} · {myOrders.length} orders · {myFavs.length} favourites
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={logout}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full border border-[#FABFD7] dark:border-[#2D2D3A] text-xs font-bold hover:border-[#F5297F] cursor-pointer"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  <span>Log out</span>
+                </button>
+              </div>
+
+              <div className="space-y-3">
+                <div>
+                  <label className="block text-xs font-bold text-[#5D6581] dark:text-[#A1A1AA] mb-1">
+                    Food Bio
+                  </label>
+                  <input
+                    type="text"
+                    value={bioDraft}
+                    onChange={(e) => setBioDraft(e.target.value)}
+                    className="w-full px-4 py-2 rounded-2xl border border-[#FABFD7] dark:border-[#2D2D3A] bg-white dark:bg-[#121216] text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-[#5D6581] dark:text-[#A1A1AA] mb-1">
+                    Default Delivery Address
+                  </label>
+                  <input
+                    type="text"
+                    value={addrDraft}
+                    onChange={(e) => setAddrDraft(e.target.value)}
+                    className="w-full px-4 py-2 rounded-2xl border border-[#FABFD7] dark:border-[#2D2D3A] bg-white dark:bg-[#121216] text-sm"
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    updateProfile(me.id, { bio: bioDraft.trim(), address: addrDraft.trim() })
+                  }
+                  className="px-5 py-2.5 rounded-full bg-[#F5297F] text-white text-xs font-bold cursor-pointer"
+                >
+                  Save Profile
+                </button>
+              </div>
+            </div>
+
+            <div className="p-5 rounded-3xl bg-white dark:bg-[#1C1C24] border border-[#FABFD7]/80 dark:border-[#2D2D3A] space-y-3">
+              <h3 className="text-sm font-extrabold text-[#071C46] dark:text-white">
+                Favourite Dishes
+              </h3>
+              {myFavs.length === 0 ? (
+                <p className="text-xs text-[#5D6581] dark:text-[#A1A1AA]">
+                  Tap the heart on any dish to save it here.
+                </p>
+              ) : (
+                <div className="grid grid-cols-2 gap-2">
+                  {myFavs.map((fid) => {
+                    const dish = menu.find((m) => m.id === fid);
+                    if (!dish) return null;
+                    return (
+                      <button
+                        key={fid}
+                        type="button"
+                        onClick={() => openDishModal(dish)}
+                        className="rounded-2xl overflow-hidden border border-[#FABFD7]/60 dark:border-[#2D2D3A] text-left cursor-pointer"
+                      >
+                        <img
+                          src={dish.imageUrl}
+                          alt={dish.name}
+                          referrerPolicy="no-referrer"
+                          className="w-full h-20 object-cover"
+                        />
+                        <div className="p-1.5 text-[11px] font-bold truncate">{dish.name}</div>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </section>
+        )}
+      </main>
+
+      {/* Bottom Magnetic Dock */}
+      <MagneticBottomDock
+        items={dockItems}
+        activeId={tab === 'support' ? 'profile' : tab}
+        onSelect={(id) => setTab(id as CustomerTab)}
+      />
+
+      {/* Meal Details Modal */}
+      {selectedDish && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={selectedDish.name}
+          className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4"
+        >
+          <div className="w-full max-w-lg rounded-[28px] bg-white dark:bg-[#1C1C24] border border-[#FABFD7] dark:border-[#2D2D3A] overflow-hidden shadow-2xl">
+            <div className="relative h-56">
+              <img
+                src={selectedDish.imageUrl}
+                alt={selectedDish.name}
+                referrerPolicy="no-referrer"
+                className="w-full h-full object-cover"
+              />
+              <button
+                type="button"
+                onClick={() => setSelectedDish(null)}
+                aria-label="Close dish details"
+                className="absolute top-3 right-3 w-9 h-9 rounded-full bg-white/90 dark:bg-[#1C1C24]/90 flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-5 space-y-4">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <h2 className="text-xl font-extrabold text-[#071C46] dark:text-white">
+                    {selectedDish.name}
+                  </h2>
+                  <div className="flex items-center gap-2 text-xs text-[#5D6581] dark:text-[#A1A1AA] mt-0.5">
+                    <span className="inline-flex items-center gap-1">
+                      <Star className="w-3.5 h-3.5 text-[#F5297F] fill-[#F5297F]" /> 4.9
+                    </span>
+                    <span>·</span>
+                    <span>{selectedDish.calories} cal</span>
+                    <span>·</span>
+                    <span>{selectedDish.prepTime}</span>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setDishQty((q) => Math.max(1, q - 1))}
+                    aria-label="Decrease quantity"
+                    className="w-8 h-8 rounded-full border border-[#FABFD7] dark:border-[#2D2D3A] flex items-center justify-center cursor-pointer"
+                  >
+                    <Minus className="w-3.5 h-3.5" />
+                  </button>
+                  <span className="w-6 text-center font-bold tabular-nums">{dishQty}</span>
+                  <button
+                    type="button"
+                    onClick={() => setDishQty((q) => q + 1)}
+                    aria-label="Increase quantity"
+                    className="w-8 h-8 rounded-full border border-[#FABFD7] dark:border-[#2D2D3A] flex items-center justify-center cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+
+              <p className="text-sm text-[#5D6581] dark:text-[#A1A1AA]">
+                {selectedDish.description}
+              </p>
+
+              {selectedDish.addons.length > 0 && (
+                <div className="space-y-2">
+                  <div className="text-xs font-extrabold uppercase tracking-wider text-[#5D6581] dark:text-[#A1A1AA]">
+                    Additional Options
+                  </div>
+                  <div className="space-y-1.5">
+                    {selectedDish.addons.map((a) => {
+                      const checked = dishAddons.includes(a.id);
+                      return (
+                        <label
+                          key={a.id}
+                          className="flex items-center justify-between p-2.5 rounded-xl border border-[#FABFD7]/50 dark:border-[#2D2D3A] text-sm cursor-pointer"
+                        >
+                          <span className="flex items-center gap-2">
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() =>
+                                setDishAddons((prev) =>
+                                  checked ? prev.filter((x) => x !== a.id) : [...prev, a.id],
+                                )
+                              }
+                              className="accent-[#F5297F]"
+                            />
+                            <span>{a.name}</span>
+                          </span>
+                          <span className="font-mono text-xs font-bold text-[#F5297F]">
+                            {a.price > 0 ? `+${rm(a.price)}` : 'Free'}
+                          </span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              <button
+                type="button"
+                disabled={!selectedDish.available}
+                onClick={handleAddFromModal}
+                className="w-full py-3 rounded-full bg-[#F5297F] text-white font-bold text-sm cursor-pointer disabled:opacity-45"
+              >
+                Add to Cart ·{' '}
+                {rm(
+                  (selectedDish.price +
+                    dishAddons.reduce(
+                      (s, id) => s + (selectedDish.addons.find((a) => a.id === id)?.price ?? 0),
+                      0,
+                    )) *
+                    dishQty,
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Filter Modal */}
+      {showFilters && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Sort and filter"
+          className="fixed inset-0 z-50 bg-black/55 flex items-center justify-center p-4"
+        >
+          <div className="w-full max-w-md rounded-3xl bg-white dark:bg-[#1C1C24] border border-[#FABFD7] dark:border-[#2D2D3A] p-5 space-y-4">
+            <div className="flex items-center justify-between">
+              <h2 className="text-base font-extrabold">Sort & Filter</h2>
+              <button
+                type="button"
+                onClick={() => setShowFilters(false)}
+                className="text-xs font-bold text-[#F5297F] cursor-pointer"
+              >
+                Done
+              </button>
+            </div>
+            <div>
+              <div className="text-xs font-bold text-[#5D6581] dark:text-[#A1A1AA] mb-1.5">
+                Sort By
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {(
+                  [
+                    ['popular', 'Popular'],
+                    ['low', 'Price: Low to High'],
+                    ['high', 'Price: High to Low'],
+                  ] as const
+                ).map(([id, label]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => setSortBy(id)}
+                    className={`px-3 py-1.5 rounded-full text-xs font-bold cursor-pointer ${
+                      sortBy === id
+                        ? 'bg-[#F5297F] text-white'
+                        : 'bg-[#FAE3EB] dark:bg-[#262632]'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <label className="flex items-center justify-between text-sm font-semibold">
+              <span>Available now only</span>
+              <input
+                type="checkbox"
+                checked={availableOnly}
+                onChange={(e) => setAvailableOnly(e.target.checked)}
+                className="accent-[#F5297F] w-4 h-4"
+              />
+            </label>
+
+            <div>
+              <div className="text-xs font-bold text-[#5D6581] dark:text-[#A1A1AA] mb-1.5">
+                Restaurant
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => setRestFilter(null)}
+                  className={`px-3 py-1.5 rounded-full text-xs font-bold cursor-pointer ${
+                    restFilter === null
+                      ? 'bg-[#071C46] text-white dark:bg-[#F5297F]'
+                      : 'bg-[#FAE3EB] dark:bg-[#262632]'
+                  }`}
+                >
+                  All
+                </button>
+                {restaurants.map((r) => (
+                  <button
+                    key={r.id}
+                    type="button"
+                    onClick={() => setRestFilter(r.id)}
+                    className={`px-3 py-1.5 rounded-full text-xs font-bold cursor-pointer ${
+                      restFilter === r.id
+                        ? 'bg-[#071C46] text-white dark:bg-[#F5297F]'
+                        : 'bg-[#FAE3EB] dark:bg-[#262632]'
+                    }`}
+                  >
+                    {r.name}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Order Detail Modal */}
+      {trackingOrder && (() => {
+        const orderDelivery = deliveries.find((d) => d.orderId === trackingOrder.id);
+        const orderRider = users.find((u) => u.id === orderDelivery?.riderUserId);
+        const hasProof = Boolean(orderDelivery?.pickupPhotoUrl || orderDelivery?.dropoffPhotoUrl);
+        return (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Order #${trackingOrder.id} Details`}
+            className="fixed inset-0 z-50 bg-black/55 flex items-center justify-center p-4"
+          >
+            <div className="w-full max-w-md rounded-3xl bg-white dark:bg-[#1C1C24] border border-[#FABFD7] dark:border-[#2D2D3A] p-5 space-y-3">
+              <div className="flex items-center justify-between">
+                <h2 className="text-lg font-extrabold">Order #{trackingOrder.id}</h2>
+                <button
+                  type="button"
+                  onClick={() => setTrackingOrder(null)}
+                  className="text-xs font-bold text-[#F5297F] cursor-pointer"
+                >
+                  Close
+                </button>
+              </div>
+              <div className="text-xs text-[#5D6581] dark:text-[#A1A1AA] flex items-center gap-1.5">
+                <MapPin className="w-3.5 h-3.5 text-[#F5297F]" />
+                <span>{trackingOrder.address}</span>
+              </div>
+              <div className="divide-y divide-[#FABFD7]/40 dark:divide-[#2D2D3A]">
+                {trackingOrder.lines.map((l, idx) => (
+                  <div key={idx} className="py-2 flex justify-between text-sm">
+                    <span>
+                      {menu.find((m) => m.id === l.itemId)?.name ?? `Item #${l.itemId}`} × {l.qty}
+                    </span>
+                    <span className="font-mono font-bold">{rm(l.price * l.qty)}</span>
+                  </div>
+                ))}
+              </div>
+              <div className="flex justify-between pt-2 border-t border-[#FABFD7]/60 dark:border-[#2D2D3A] font-extrabold">
+                <span>Total</span>
+                <span className="font-mono text-[#F5297F]">{rm(trackingOrder.total)}</span>
+              </div>
+              <div className="flex items-center justify-between gap-2 text-xs text-emerald-600 dark:text-emerald-400 font-bold">
+                <span className="inline-flex items-center gap-1.5">
+                  <CheckCircle2 className="w-4 h-4" />
+                  <span>Current Status: {trackingOrder.status}</span>
+                </span>
+                {orderRider && (
+                  <span className="text-[#5D6581] dark:text-[#A1A1AA] font-normal">
+                    Rider: {orderRider.name}
+                  </span>
+                )}
+              </div>
+
+              {orderDelivery && hasProof && (
+                <div className="pt-3 border-t border-[#FABFD7]/40 dark:border-[#2D2D3A] flex items-center justify-between gap-3">
+                  <div className="text-xs text-[#5D6581] dark:text-[#A1A1AA] min-w-0">
+                    <div className="font-bold text-[#071C46] dark:text-white">
+                      Proof of Delivery
+                    </div>
+                    <div className="truncate">{formatProofSummary(orderDelivery)}</div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTrackingOrder(null);
+                      setProofDelivery(orderDelivery);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#071C46] dark:bg-[#F5297F] text-white text-xs font-bold cursor-pointer shrink-0"
+                  >
+                    <Eye className="w-3.5 h-3.5" />
+                    <span>View Photos</span>
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        );
+      })()}
+
+      {proofDelivery && (
+        <ProofViewerModal
+          delivery={proofDelivery}
+          riderName={users.find((u) => u.id === proofDelivery.riderUserId)?.name}
+          orderAddress={orders.find((o) => o.id === proofDelivery.orderId)?.address}
+          onClose={() => setProofDelivery(null)}
+        />
+      )}
+
+      <CheckoutModal
+        open={checkoutOpen}
+        onClose={() => setCheckoutOpen(false)}
+        onOrderConfirmed={() => setTab('orders')}
+      />
+    </div>
+  );
+};
